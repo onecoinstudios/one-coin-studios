@@ -1,0 +1,23 @@
+# dependencies
+node_modules/
+
+# build output (GitHub Pages builds this in CI)
+dist/
+
+# local env & secrets
+.env
+.env.*
+!.env.example
+
+# editor / OS noise
+.DS_Store
+.vscode/
+.idea/
+*.log
+*.tsbuildinfo
+
+# chat attachments copied into public/brand
+.cloud-attachments/
+
+# Freebuff project marker
+.freebuff/project-id

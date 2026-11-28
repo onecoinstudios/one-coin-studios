@@ -1,0 +1,124 @@
+# Builds the static site and publishes dist/ to GitHub Pages.
+#
+# The output is plain files — no server, no functions, no build step at runtime.
+#
+# Custom domain: either commit a one-line `CNAME` file at the repository root,
+# or set a repository variable CUSTOM_DOMAIN (Settings -> Secrets and variables
+# -> Actions -> Variables). With neither, the site publishes on the default
+# github.io address, which is all you need until the domain is bought.
+#
+# If your default branch is not `main`, change it below.
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# One deploy at a time; let an in-flight one finish so Pages never sees a
+# half-published artifact.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      # Works out where the site will actually be served from, because both the
+      # asset base path and the canonical URLs depend on it:
+      #   custom domain      -> https://example.com        base /
+      #   user/org site      -> https://user.github.io     base /
+      #   project site       -> https://user.github.io/repo base /repo/
+      - name: Resolve published URL
+        id: site
+        env:
+          CUSTOM_DOMAIN: ${{ vars.CUSTOM_DOMAIN }}
+          OWNER: ${{ github.repository_owner }}
+          REPO: ${{ github.event.repository.name }}
+        run: |
+          set -euo pipefail
+          domain=""
+          if [ -f CNAME ]; then
+            domain="$(head -n1 CNAME | tr -d '[:space:]')"
+          fi
+          if [ -z "$domain" ] && [ -n "${CUSTOM_DOMAIN:-}" ]; then
+            domain="$CUSTOM_DOMAIN"
+          fi
+
+          if [ -n "$domain" ]; then
+            origin="https://$domain"
+            base="/"
+          elif [ "$REPO" = "$OWNER.github.io" ]; then
+            origin="https://$OWNER.github.io"
+            base="/"
+          else
+            origin="https://$OWNER.github.io/$REPO"
+            base="/$REPO/"
+          fi
+
+          echo "domain=$domain" >> "$GITHUB_OUTPUT"
+          echo "origin=$origin" >> "$GITHUB_OUTPUT"
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          echo "Publishing to $origin (base $base)"
+
+      - name: Build
+        env:
+          BASE_PATH: ${{ steps.site.outputs.base }}
+          SITE_ORIGIN: ${{ steps.site.outputs.origin }}
+        run: |
+          set -euo pipefail
+          bun run build
+
+          # The source uses a placeholder origin (https://example.com) in the
+          # canonical link, OG tags, the JSON-LD graph, sitemap.xml and robots.txt,
+          # so the repo doesn't have to know where it will be published. Rewrite it
+          # to the real address before uploading.
+          if [ -n "${SITE_ORIGIN:-}" ]; then
+            echo "Rewriting origin to $SITE_ORIGIN"
+            find dist -type f \( -name '*.html' -o -name '*.xml' -o -name '*.txt' \) -print0 \
+              | while IFS= read -r -d '' file; do
+                  sed -i "s|https://example\.com|$SITE_ORIGIN|g" "$file"
+                done
+            grep -rl 'https://example\.com' dist \
+              && { echo "::error::Placeholder origin left in dist"; exit 1; } \
+              || true
+          fi
+
+          # Pages needs the custom domain as a file in the published root.
+          if [ -n "${{ steps.site.outputs.domain }}" ]; then
+            printf '%s\n' "${{ steps.site.outputs.domain }}" > dist/CNAME
+          fi
+
+          # Without this, Pages runs Jekyll over the output and drops some files.
+          touch dist/.nojekyll
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
