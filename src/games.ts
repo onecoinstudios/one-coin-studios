@@ -16,6 +16,10 @@ export const GAMES: Game[] = [
   { slug: "lucky-nines", title: "Lucky Nines", buildUrl: "" },
   { slug: "market-day", title: "Market Day", buildUrl: "" },
   { slug: "skyway-sprint", title: "Skyway Sprint", buildUrl: "" },
+  // Not a real title: the in-repo Bridge test build, so the play page and the
+  // wrap-host lane can be exercised without a shipped game. The path is
+  // relative, so it resolves under a project-site base path (/repo/test-build/).
+  { slug: "test-build", title: "Bridge test build", buildUrl: "../test-build/index.html" },
 ];
 
 /**

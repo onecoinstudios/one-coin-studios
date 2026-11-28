@@ -38,10 +38,18 @@ if (!game) {
 }
 
 function mountGame(buildUrl: string, gameId: string): void {
+  // `platform_id=standalone` tells the in-game Bridge to talk to a wrap host.
+  // With no CLID there is no host to answer it, so the game would hang on
+  // initialize() — without the parameter Bridge falls back to its mock
+  // platform and the game runs normally with ads unavailable.
+  const src = CLID
+    ? `${buildUrl}${buildUrl.includes("?") ? "&" : "?"}platform_id=standalone`
+    : buildUrl;
+
   const frame = document.createElement("iframe");
   frame.id = "game-iframe";
   frame.className = "game-frame";
-  frame.src = `${buildUrl}${buildUrl.includes("?") ? "&" : "?"}platform_id=standalone`;
+  frame.src = src;
   frame.title = `${gameId} — playable build`;
   frame.allow =
     "fullscreen; autoplay; gamepad; gyroscope; accelerometer; clipboard-read; clipboard-write; encrypted-media; picture-in-picture; screen-wake-lock; pointer-lock";

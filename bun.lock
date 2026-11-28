@@ -5,6 +5,7 @@
     "": {
       "name": "one-coin-studios",
       "devDependencies": {
+        "@playgama/bridge": "^2.4.4",
         "typescript": "^5.6.3",
         "vite": "^5.4.10",
       },
@@ -56,6 +57,8 @@
     "@esbuild/win32-ia32": ["@esbuild/win32-ia32@0.21.5", "", { "os": "win32", "cpu": "ia32" }, "sha512-SWXFF1CL2RVNMaVs+BBClwtfZSvDgtL//G/smwAc5oVK/UPu2Gu9tIaRgFmYFFKrmg3SyAjSrElf0TiJ1v8fYA=="],
 
     "@esbuild/win32-x64": ["@esbuild/win32-x64@0.21.5", "", { "os": "win32", "cpu": "x64" }, "sha512-tQd/1efJuzPC6rCFwEvLtci/xNFcTZknmXs98FYDfGE4wP9ClFV98nyKrzJKVPMhdDnjzLhdUyMX4PsQAPjwIw=="],
+
+    "@playgama/bridge": ["@playgama/bridge@2.4.4", "", {}, "sha512-BiuGCDsxO4nN9lbdh8l+BIvkfGJiO6snICHsaryixlE03vct0MHymA2UWUuz+qwK97puqjc/kElEsgL81pNxsw=="],
 
     "@rollup/rollup-android-arm-eabi": ["@rollup/rollup-android-arm-eabi@4.68.8", "", { "os": "android", "cpu": "arm" }, "sha512-7l9FdeCGjhmMTVePgndK4t9u5tLR+VuTTMoyc0PscqZDdYjS07ZsQ0vQYsWsODu/ZZYPG7WVJwbUZ77n1hVT+w=="],
 

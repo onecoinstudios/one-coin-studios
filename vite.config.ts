@@ -35,6 +35,10 @@ function pageEntries(): Record<string, string> {
 }
 
 export default defineConfig(() => ({
+  // Multi-page, not a single-page app: every URL is a real file. Without this,
+  // the dev server answers unknown paths with index.html, which hides a misnamed
+  // route until it 404s in production.
+  appType: "mpa",
   // GitHub Pages project sites are served from https://user.github.io/repo/, so
   // the asset URLs need that prefix. User sites and custom domains use "/",
   // which is also what Freebuff Sites serves, hence the default.
