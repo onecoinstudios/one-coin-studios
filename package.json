@@ -11,7 +11,9 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "package:game": "bun scripts/package-game.ts"
+    "package:game": "bun scripts/package-game.ts",
+    "check:games": "bun scripts/package-game.ts public --all",
+    "check:size": "bun scripts/check-size.ts"
   },
   "type": "module"
 }

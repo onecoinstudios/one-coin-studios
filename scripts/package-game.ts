@@ -5,14 +5,16 @@
  *
  *   bun run package:game public/test-build
  *   bun run package:game games/market-day --out builds/market-day-1.0.0.zip
- *   bun run package:game games/market-day --check        # validate, no zip
+ *   bun run package:game public/test-build --check        # validate, no zip
+ *   bun run package:game public --all                     # validate every build folder
  *
  * A failed check means no archive is written at all: the point is to lose ten
- * seconds here rather than 1-5 business days in review.
+ * seconds here rather than 1-5 business days in review. `--all` is what CI runs,
+ * so a broken build folder cannot be pushed.
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
-import { basename, dirname, extname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 
 /** Playgama: "the total size of all files in the archive does not exceed 300 MB". */
 const MAX_BYTES = 300 * 1024 * 1024;
@@ -28,6 +30,9 @@ const SDK_FILES = new Set(["playgama-bridge.js", "playgama-bridge.min.js"]);
 
 /** XML/SVG namespaces are not network requests. */
 const ALLOWED_URL_HOSTS = new Set(["www.w3.org", "w3.org"]);
+
+/** The one file every Playgama build must have; also how `--all` finds builds. */
+const CONFIG_FILE = "playgama-bridge-config.json";
 
 const STORAGE_PATTERNS: Array<[RegExp, string]> = [
   [/\blocalStorage\b/, "localStorage"],
@@ -82,11 +87,13 @@ function usage(): void {
     [
       bold("Usage"),
       "  bun run package:game <game-folder> [--out <archive.zip>] [--check]",
+      "  bun run package:game <root> --all",
       "",
       "  --out     where to write the archive (default: builds/<folder>.zip)",
       "  --check   run the checks and report, but build nothing",
+      "  --all     find every build folder under <root> and validate each, no archive",
       "",
-      "Exits 0 when the folder is submittable, 1 when a check fails.",
+      "Exits 0 when every folder is submittable, 1 when a check fails.",
     ].join("\n"),
   );
 }
@@ -118,6 +125,25 @@ function walk(root: string, dir = root, out: FileEntry[] = []): FileEntry[] {
     }
   }
   return out;
+}
+
+/**
+ * A Playgama build is identified by its bridge config, so that is the marker.
+ * The search stops at a match: a folder that is itself a build must not also
+ * report a nested copy of one.
+ */
+function findGameFolders(root: string, dir = root, found: string[] = []): string[] {
+  const entries = readdirSync(dir, { withFileTypes: true });
+  if (entries.some((entry) => entry.isFile() && entry.name === CONFIG_FILE)) {
+    found.push(dir);
+    return found;
+  }
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    if (entry.name === "node_modules" || entry.name === ".git" || entry.name === "builds") continue;
+    findGameFolders(root, join(dir, entry.name), found);
+  }
+  return found;
 }
 
 /** Returns null for binaries and oversized files, which are not scanned. */
@@ -192,7 +218,7 @@ function checkSize(files: FileEntry[]): CheckResult {
   const ok = total <= MAX_BYTES;
   return {
     id: "size",
-    title: `Total size within 300 MB`,
+    title: "Total size within 300 MB",
     ok,
     findings: ok
       ? []
@@ -236,11 +262,11 @@ function checkConfig(files: FileEntry[], root: string): CheckResult {
     findings: [],
   };
 
-  const configPath = join(root, "playgama-bridge-config.json");
-  const elsewhere = files.filter((f) => basename(f.rel) === "playgama-bridge-config.json");
+  const configPath = join(root, CONFIG_FILE);
+  const elsewhere = files.filter((f) => basename(f.rel) === CONFIG_FILE);
 
   if (!existsSync(configPath)) {
-    result.findings.push({ where: "playgama-bridge-config.json", detail: "missing from the folder root" });
+    result.findings.push({ where: CONFIG_FILE, detail: "missing from the folder root" });
     for (const file of elsewhere) {
       result.findings.push({ where: file.rel, detail: "found here instead — move it next to index.html" });
     }
@@ -251,7 +277,7 @@ function checkConfig(files: FileEntry[], root: string): CheckResult {
     JSON.parse(readFileSync(configPath, "utf8"));
   } catch (error) {
     result.findings.push({
-      where: "playgama-bridge-config.json",
+      where: CONFIG_FILE,
       detail: `not valid JSON: ${(error as Error).message}`,
     });
     return result;
@@ -302,10 +328,10 @@ function checkStorage(files: FileEntry[]): CheckResult {
   };
 
   // Only the game's own code is judged; the SDK's internal fallback is not ours.
-  addFindings(result, files.filter((f) => !f.sdk), STORAGE_PATTERNS[0][0], STORAGE_PATTERNS[0][1]);
-  addFindings(result, files.filter((f) => !f.sdk), STORAGE_PATTERNS[1][0], STORAGE_PATTERNS[1][1]);
-  addFindings(result, files.filter((f) => !f.sdk), STORAGE_PATTERNS[2][0], STORAGE_PATTERNS[2][1]);
-  addFindings(result, files.filter((f) => !f.sdk), STORAGE_PATTERNS[3][0], STORAGE_PATTERNS[3][1]);
+  const scanned = files.filter((f) => !f.sdk);
+  for (const [pattern, label] of STORAGE_PATTERNS) {
+    addFindings(result, scanned, pattern, label);
+  }
   result.ok = result.findings.length === 0;
   return result;
 }
@@ -326,6 +352,22 @@ function checkAnalytics(files: FileEntry[]): CheckResult {
   return result;
 }
 
+function runChecks(root: string): { results: CheckResult[]; files: FileEntry[] } {
+  const files = walk(root);
+  return {
+    files,
+    results: [
+      checkIndexAtRoot(files, root),
+      checkConfig(files, root),
+      checkSize(files),
+      checkFilenames(files),
+      checkExternalUrls(files),
+      checkStorage(files),
+      checkAnalytics(files),
+    ],
+  };
+}
+
 /* -------------------------------- report ------------------------------- */
 
 function printResult(result: CheckResult): void {
@@ -337,92 +379,11 @@ function printResult(result: CheckResult): void {
   }
 }
 
-/* --------------------------------- main -------------------------------- */
+/* -------------------------------- archive ------------------------------ */
 
-function main(): number {
-  const argv = process.argv.slice(2);
-  if (argv.length === 0 || argv.includes("--help") || argv.includes("-h")) {
-    usage();
-    return argv.length === 0 ? 2 : 0;
-  }
-
-  const positional: string[] = [];
-  let outPath: string | null = null;
-  let checkOnly = false;
-
-  for (let i = 0; i < argv.length; i += 1) {
-    const arg = argv[i];
-    if (arg === "--check") {
-      checkOnly = true;
-    } else if (arg === "--out") {
-      outPath = argv[i + 1] ?? null;
-      i += 1;
-      if (!outPath) {
-        console.error(red("--out needs a path"));
-        return 2;
-      }
-    } else if (arg.startsWith("--out=")) {
-      outPath = arg.slice("--out=".length);
-    } else if (arg.startsWith("-")) {
-      console.error(red(`Unknown option ${arg}`));
-      usage();
-      return 2;
-    } else {
-      positional.push(arg);
-    }
-  }
-
-  if (positional.length !== 1) {
-    console.error(red("Give exactly one game folder."));
-    usage();
-    return 2;
-  }
-
-  const root = resolve(positional[0]);
-  if (!existsSync(root) || !statSync(root).isDirectory()) {
-    console.error(red(`Not a folder: ${positional[0]}`));
-    return 2;
-  }
-
-  const files = walk(root);
-  if (files.length === 0) {
-    console.error(red(`No files in ${positional[0]} — nothing to package.`));
-    return 2;
-  }
-
-  console.log(bold(`\nPackaging ${basename(root)}`) + dim(`  (${root})`));
-  console.log(dim(`${files.length} files\n`));
-
-  const results: CheckResult[] = [
-    checkIndexAtRoot(files, root),
-    checkConfig(files, root),
-    checkSize(files),
-    checkFilenames(files),
-    checkExternalUrls(files),
-    checkStorage(files),
-    checkAnalytics(files),
-  ];
-
-  for (const result of results) printResult(result);
-
-  const failures = results.filter((result) => !result.ok);
-  if (failures.length > 0) {
-    console.log(
-      `\n${red(bold("Refusing to build the archive"))} — ${failures.length} ${
-        failures.length === 1 ? "check" : "checks"
-      } failed: ${failures.map((f) => f.id).join(", ")}`,
-    );
-    console.log(dim("Fix these, run again. Nothing was written.\n"));
-    return 1;
-  }
-
-  if (checkOnly) {
-    console.log(`\n${green(bold("Submittable"))} ${dim("(--check: no archive written)")}\n`);
-    return 0;
-  }
-
+function buildArchive(root: string, outPath: string | null): number {
   const archive = resolve(outPath ?? join(process.cwd(), "builds", `${basename(root)}.zip`));
-  if (dirname(archive) !== "" && !existsSync(dirname(archive))) {
+  if (!existsSync(dirname(archive))) {
     mkdirSync(dirname(archive), { recursive: true });
   }
   rmSync(archive, { force: true });
@@ -466,6 +427,139 @@ function main(): number {
   console.log(`${dim("layout")}   index.html at root ✓  bridge config at root ✓`);
   console.log(dim("\nUpload this file at Playgama → your game → Build.\n"));
   return 0;
+}
+
+/* ------------------------------- all mode ------------------------------ */
+
+function runAll(root: string): number {
+  const folders = findGameFolders(root);
+  const label = basename(root);
+
+  if (folders.length === 0) {
+    console.error(red(`\nNo build folders under ${root}`));
+    console.error(
+      dim(
+        `A build folder is one containing ${CONFIG_FILE}. If you expected games here, ` +
+          "one has lost its bridge config — that alone would fail review.\n",
+      ),
+    );
+    return 1;
+  }
+
+  console.log(bold(`\nValidating ${folders.length} build ${folders.length === 1 ? "folder" : "folders"}`) + dim(` under ${root}\n`));
+
+  const failed: string[] = [];
+  for (const folder of folders) {
+    console.log(bold(`▸ ${folder.slice(root.length + 1) || basename(folder)}`));
+    const { results } = runChecks(folder);
+    for (const result of results) printResult(result);
+
+    const failures = results.filter((result) => !result.ok);
+    if (failures.length > 0) {
+      failed.push(
+        `${folder.slice(root.length + 1) || basename(folder)} (${failures.map((f) => f.id).join(", ")})`,
+      );
+    }
+    console.log("");
+  }
+
+  if (failed.length > 0) {
+    console.log(`${red(bold("Refusing"))} — ${failed.length} of ${folders.length} not submittable:`);
+    for (const entry of failed) console.log(`      ${yellow(entry)}`);
+    console.log("");
+    return 1;
+  }
+
+  console.log(`${green(bold("All clear"))} ${dim(`— ${label}: ${folders.length} submittable build ${folders.length === 1 ? "folder" : "folders"}`)}\n`);
+  return 0;
+}
+
+/* --------------------------------- main -------------------------------- */
+
+function main(): number {
+  const argv = process.argv.slice(2);
+  if (argv.length === 0 || argv.includes("--help") || argv.includes("-h")) {
+    usage();
+    return argv.length === 0 ? 2 : 0;
+  }
+
+  const positional: string[] = [];
+  let outPath: string | null = null;
+  let checkOnly = false;
+  let allMode = false;
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === "--check") {
+      checkOnly = true;
+    } else if (arg === "--all") {
+      allMode = true;
+    } else if (arg === "--out") {
+      outPath = argv[i + 1] ?? null;
+      i += 1;
+      if (!outPath) {
+        console.error(red("--out needs a path"));
+        return 2;
+      }
+    } else if (arg.startsWith("--out=")) {
+      outPath = arg.slice("--out=".length);
+    } else if (arg.startsWith("-")) {
+      console.error(red(`Unknown option ${arg}`));
+      usage();
+      return 2;
+    } else {
+      positional.push(arg);
+    }
+  }
+
+  if (positional.length !== 1) {
+    console.error(red("Give exactly one folder."));
+    usage();
+    return 2;
+  }
+
+  const root = resolve(positional[0]);
+  if (!existsSync(root) || !statSync(root).isDirectory()) {
+    console.error(red(`Not a folder: ${positional[0]}`));
+    return 2;
+  }
+
+  if (allMode) {
+    if (outPath) {
+      console.error(red("--all validates every folder; it cannot write one archive. Drop --out."));
+      return 2;
+    }
+    return runAll(root);
+  }
+
+  const { files, results } = runChecks(root);
+  if (files.length === 0) {
+    console.error(red(`No files in ${positional[0]} — nothing to package.`));
+    return 2;
+  }
+
+  console.log(bold(`\nPackaging ${basename(root)}`) + dim(`  (${root})`));
+  console.log(dim(`${files.length} files\n`));
+
+  for (const result of results) printResult(result);
+
+  const failures = results.filter((result) => !result.ok);
+  if (failures.length > 0) {
+    console.log(
+      `\n${red(bold("Refusing to build the archive"))} — ${failures.length} ${
+        failures.length === 1 ? "check" : "checks"
+      } failed: ${failures.map((f) => f.id).join(", ")}`,
+    );
+    console.log(dim("Fix these, run again. Nothing was written.\n"));
+    return 1;
+  }
+
+  if (checkOnly) {
+    console.log(`\n${green(bold("Submittable"))} ${dim("(--check: no archive written)")}\n`);
+    return 0;
+  }
+
+  return buildArchive(root, outPath);
 }
 
 process.exit(main());
