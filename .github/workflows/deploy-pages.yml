@@ -39,9 +39,11 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      # Every Playgama build folder under public/ must be submittable — root
-      # index.html, bridge config, no external URLs or browser storage. A bad
-      # folder fails here, not after a 1-5 business day review.
+      # Every Playgama build folder under public/ must be submittable: root
+      # index.html, bridge config, no external URLs or browser storage, and it
+      # must actually run — each archive is unpacked, served and loaded in
+      # headless Chrome, where Bridge has to initialise and the game has to
+      # send game_ready. A black screen fails here, not in review.
       - name: Validate game build folders
         run: bun run check:games
 

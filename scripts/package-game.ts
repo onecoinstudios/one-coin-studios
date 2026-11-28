@@ -13,8 +13,11 @@
  * so a broken build folder cannot be pushed.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
+
+import { gateArchive, type GateResult } from "./lib/runtime-gate.ts";
 
 /** Playgama: "the total size of all files in the archive does not exceed 300 MB". */
 const MAX_BYTES = 300 * 1024 * 1024;
@@ -90,8 +93,13 @@ function usage(): void {
       "  bun run package:game <root> --all",
       "",
       "  --out     where to write the archive (default: builds/<folder>.zip)",
-      "  --check   run the checks and report, but build nothing",
+      "  --check   static checks only: no archive, no browser",
       "  --all     find every build folder under <root> and validate each, no archive",
+      "  --no-runtime  skip the headless browser gate (static checks only)",
+      "",
+      "A packaged archive is also unpacked, served and loaded in headless Chrome:",
+      "Bridge must initialise and the game must send game_ready, or no archive is",
+      "left behind. Needs Chrome/Chromium (set CHROME_PATH to choose one).",
       "",
       "Exits 0 when every folder is submittable, 1 when a check fails.",
     ].join("\n"),
@@ -381,7 +389,11 @@ function printResult(result: CheckResult): void {
 
 /* -------------------------------- archive ------------------------------ */
 
-function buildArchive(root: string, outPath: string | null): number {
+function buildArchive(
+  root: string,
+  outPath: string | null,
+  options: { quiet?: boolean } = {},
+): { code: number; archive: string | null } {
   const archive = resolve(outPath ?? join(process.cwd(), "builds", `${basename(root)}.zip`));
   if (!existsSync(dirname(archive))) {
     mkdirSync(dirname(archive), { recursive: true });
@@ -397,14 +409,14 @@ function buildArchive(root: string, outPath: string | null): number {
 
   if (zip.error || zip.status !== 0) {
     console.error(red(`\nzip failed: ${zip.error?.message ?? zip.stderr ?? "unknown error"}`));
-    return 2;
+    return { code: 2, archive: null };
   }
 
   // Prove the layout rather than assume it, then report what Playgama receives.
   const listing = spawnSync("unzip", ["-l", archive], { encoding: "utf8" });
   if (listing.status !== 0) {
     console.error(red(`\nCould not read back the archive: ${listing.stderr ?? "unzip failed"}`));
-    return 2;
+    return { code: 2, archive: null };
   }
 
   const entries = listing.stdout
@@ -416,22 +428,49 @@ function buildArchive(root: string, outPath: string | null): number {
   if (!atRoot) {
     console.error(red("\nThe archive does not have index.html at its root — deleted."));
     rmSync(archive, { force: true });
-    return 1;
+    return { code: 1, archive: null };
   }
 
   const archiveSize = statSync(archive).size;
-  console.log(
-    `\n${green(bold("Ready"))} ${dim("·")} ${humanBytes(archiveSize)} zipped ${dim("·")} ${entries.length} entries`,
+  if (!options.quiet) {
+    console.log(
+      `\n${green(bold("Archive"))} ${dim("·")} ${humanBytes(archiveSize)} zipped ${dim("·")} ${entries.length} entries`,
+    );
+    console.log(`${dim("archive")}  ${archive}`);
+    console.log(`${dim("layout")}   index.html at root ✓  bridge config at root ✓`);
+  }
+  return { code: 0, archive };
+}
+
+/** The runtime gate, reported like any other check. */
+function printGate(label: string, result: GateResult): void {
+  const mark = result.ok ? green("PASS") : red("FAIL");
+  const timing = dim(
+    result.probe?.platform
+      ? `  (${result.probe.platform}, ${result.durationMs} ms)`
+      : `  (${result.durationMs} ms)`,
   );
-  console.log(`${dim("archive")}  ${archive}`);
-  console.log(`${dim("layout")}   index.html at root ✓  bridge config at root ✓`);
-  console.log(dim("\nUpload this file at Playgama → your game → Build.\n"));
-  return 0;
+  console.log(`${mark}  Runtime: Bridge initialises and game_ready fires${timing}`);
+
+  if (!result.ok) {
+    console.log(`      ${yellow(label)}  ${result.reason ?? "unknown failure"}`);
+    for (const error of (result.probe?.errors ?? []).slice(0, 5)) {
+      console.log(`      ${yellow("script error")}  ${error}`);
+    }
+    for (const exception of result.exceptions.slice(0, 5)) {
+      console.log(`      ${yellow("uncaught")}  ${exception}`);
+    }
+  }
+
+  // The static check forbids these; seeing one here means it loaded at runtime.
+  for (const url of result.externalRequests.slice(0, 5)) {
+    console.log(`      ${yellow("external request")}  ${url}`);
+  }
 }
 
 /* ------------------------------- all mode ------------------------------ */
 
-function runAll(root: string): number {
+async function runAll(root: string, noRuntime: boolean): Promise<number> {
   const folders = findGameFolders(root);
   const label = basename(root);
 
@@ -454,12 +493,33 @@ function runAll(root: string): number {
     const { results } = runChecks(folder);
     for (const result of results) printResult(result);
 
+    const name = folder.slice(root.length + 1) || basename(folder);
     const failures = results.filter((result) => !result.ok);
+
     if (failures.length > 0) {
-      failed.push(
-        `${folder.slice(root.length + 1) || basename(folder)} (${failures.map((f) => f.id).join(", ")})`,
-      );
+      failed.push(`${name} (${failures.map((f) => f.id).join(", ")})`);
+      console.log("");
+      continue;
     }
+
+    if (noRuntime) {
+      console.log("");
+      continue;
+    }
+
+    // Package it and run it: in CI this is the last thing standing between a
+    // green build and a reviewer staring at a black screen.
+    const tempDir = mkdtempSync(join(tmpdir(), "playgama-gate-"));
+    const tempArchive = join(tempDir, "build.zip");
+    const built = buildArchive(folder, tempArchive, { quiet: true });
+    if (built.code !== 0 || !built.archive) {
+      failed.push(`${name} (archive)`);
+    } else {
+      const gate = await gateArchive(built.archive, { label: name });
+      printGate(name, gate);
+      if (!gate.ok) failed.push(`${name} (runtime)`);
+    }
+    rmSync(tempDir, { recursive: true, force: true });
     console.log("");
   }
 
@@ -476,7 +536,7 @@ function runAll(root: string): number {
 
 /* --------------------------------- main -------------------------------- */
 
-function main(): number {
+async function main(): Promise<number> {
   const argv = process.argv.slice(2);
   if (argv.length === 0 || argv.includes("--help") || argv.includes("-h")) {
     usage();
@@ -487,6 +547,7 @@ function main(): number {
   let outPath: string | null = null;
   let checkOnly = false;
   let allMode = false;
+  let noRuntime = false;
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -494,6 +555,8 @@ function main(): number {
       checkOnly = true;
     } else if (arg === "--all") {
       allMode = true;
+    } else if (arg === "--no-runtime") {
+      noRuntime = true;
     } else if (arg === "--out") {
       outPath = argv[i + 1] ?? null;
       i += 1;
@@ -529,7 +592,7 @@ function main(): number {
       console.error(red("--all validates every folder; it cannot write one archive. Drop --out."));
       return 2;
     }
-    return runAll(root);
+    return runAll(root, noRuntime);
   }
 
   const { files, results } = runChecks(root);
@@ -559,7 +622,28 @@ function main(): number {
     return 0;
   }
 
-  return buildArchive(root, outPath);
+  const built = buildArchive(root, outPath);
+  if (built.code !== 0 || !built.archive) return built.code;
+
+  if (noRuntime) {
+    console.log(dim("\nRuntime gate skipped (--no-runtime).\n"));
+    return 0;
+  }
+
+  // The archive just built is what review would receive, so it is what runs.
+  const gate = await gateArchive(built.archive, { label: basename(root) });
+  printGate(basename(root), gate);
+
+  if (!gate.ok) {
+    rmSync(built.archive, { force: true });
+    console.log(
+      `\n${red(bold("Deleted the archive"))} ${dim("— it would show a black screen in review.")}\n`,
+    );
+    return 1;
+  }
+
+  console.log(dim("\nUpload this file at Playgama → your game → Build.\n"));
+  return 0;
 }
 
-process.exit(main());
+process.exit(await main());
