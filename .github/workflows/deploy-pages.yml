@@ -68,6 +68,14 @@ jobs:
       - name: Test the approval gate
         run: bun run test:approval
 
+      # The browser gate is skipped for a build whose digest already passed, so
+      # the cache is now the thing that decides whether a build runs at all.
+      # Its fixture points CHROME_PATH at nothing and asserts that a changed
+      # digest, a changed gate and a cached-vs-missed run all behave: a passing
+      # run there proves every verdict came from the cache, not from a relaunch.
+      - name: Test the gate cache
+        run: bun run test:gate-cache
+
       # A released build is immutable, and the play page loads it from the
       # versioned path in releases.json. Recomposing each release's content
       # digest from the files in the repo proves the served copy is still the
