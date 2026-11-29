@@ -6,7 +6,7 @@
  *
  * Every guard in this factory is its own command, and CI runs them one after
  * another (see .github/workflows/deploy-pages.yml). Running them by hand means
- * remembering six names and the order, which is exactly what gets skipped at
+ * remembering seven names and the order, which is exactly what gets skipped at
  * the end of a long session — and then a mistyped slug or a build that no longer
  * matches its recorded digest is discovered by the push, after the commit exists.
  *
@@ -17,6 +17,7 @@
  *   test:gate-cache   a skipped browser pass is keyed on the build and the gate
  *   check:builds      every released build still matches its recorded digest
  *   check:cards     the studio page's cards match the slate
+ *   check:monetization  the deploy can earn: domain, ads.txt, channel id
  *   check:size      dist/ fits the deploy budget
  *
  * Each step runs as `bun run <name>` — the command CI runs, not a copy of its
@@ -45,6 +46,10 @@ const CHAIN: Step[] = [
   { script: "test:gate-cache", what: "a skipped browser pass is keyed on the build and the gate" },
   { script: "check:builds", what: "released builds still match their recorded digests" },
   { script: "check:cards", what: "the studio page's cards match the slate" },
+  {
+    script: "check:monetization",
+    what: "the deploy can earn: custom domain, ads.txt, Playgama channel id",
+  },
   { script: "check:size", what: "dist/ fits the deploy budget", needs: "dist" },
 ];
 
@@ -62,7 +67,7 @@ function usage(): void {
       bold("Usage"),
       "  bun run check:all",
       "",
-      "  Runs the six verification steps a push would run, in the same order,",
+      "  Runs the seven verification steps a push would run, in the same order,",
       "  and stops at the first one that fails.",
       "  check:size is skipped when there is no dist/ to measure.",
       "",

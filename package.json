@@ -16,6 +16,7 @@
     "check:games": "bun scripts/package-game.ts public --all",
     "check:builds": "bun scripts/check-builds.ts",
     "check:cards": "bun scripts/check-cards.ts",
+    "check:monetization": "bun scripts/check-monetization.ts",
     "stage:builds": "bun scripts/stage-builds.ts",
     "test:approval": "bun scripts/test-approval-gate.ts",
     "test:gate-cache": "bun scripts/test-gate-cache.ts",

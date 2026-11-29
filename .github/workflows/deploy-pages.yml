@@ -4,8 +4,9 @@
 #
 # Custom domain: either commit a one-line `CNAME` file at the repository root,
 # or set a repository variable CUSTOM_DOMAIN (Settings -> Secrets and variables
-# -> Actions -> Variables). With neither, the site publishes on the default
-# github.io address, which is all you need until the domain is bought.
+# -> Actions -> Variables). One of the two is required: with neither, the site
+# would publish on a github.io address that no ad platform can verify for you,
+# and the monetization check below refuses that deploy.
 #
 # If your default branch is not `main`, change it below.
 name: Deploy to GitHub Pages
@@ -91,6 +92,17 @@ jobs:
       # and a playable game's card must be the one marked playable.
       - name: Check the studio page cards
         run: bun run check:cards
+
+      # Everything above proves the site is right; none of it proves the site is
+      # paid. An empty CLID (ads off by design), no CNAME and no ads.txt all pass
+      # every other check, and the deploy then goes live on an address no ad
+      # platform has verified, declaring no seller, with the ad SDK switched
+      # off — a green build earning nothing. This runs before the URL is
+      # resolved, because it decides whether that URL can earn at all.
+      - name: Check the site can actually earn
+        env:
+          CUSTOM_DOMAIN: ${{ vars.CUSTOM_DOMAIN }}
+        run: bun run check:monetization
 
       # Works out where the site will actually be served from, because both the
       # asset base path and the canonical URLs depend on it:
