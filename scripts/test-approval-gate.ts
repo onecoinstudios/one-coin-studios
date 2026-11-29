@@ -19,7 +19,8 @@
  *     while dist/ carries both approved ones — a rollback, not an edit
  *   - a second game sits staged while the first is approved: dist/ keeps the
  *     approved game and prunes the other, because the prune is per game and
- *     not merely per version
+ *     not merely per version — and the approved game's whole record, not just
+ *     its pin, is unchanged by the other game's release
  *
  * The last parts are the routine cases: every update is a new release, and the
  * gate has to hold while the previous version is live and earning; a rollback
@@ -350,6 +351,13 @@ try {
   );
 
   /* 8. Two games at once: one approved, one still waiting for review. */
+  // Snapshot the approved game first: "untouched" has to mean the whole entry.
+  // A release written into the wrong game's record leaves `active` exactly
+  // where it was and still corrupts the ledger, so the pointer alone proves
+  // nothing about the game that is supposed to be earning.
+  const approvedBefore = ledger().games.find((entry) => entry.slug === SLUG);
+  const releasesBefore = JSON.stringify(approvedBefore?.releases);
+
   writeBuild(otherGame, "Market day fixture");
   const otherRelease = run(
     scriptPath("package-game.ts"),
@@ -362,10 +370,12 @@ try {
     otherRelease.code === 0 && stagedGame?.active === "" && stagedGame.releases[0]?.approval === null,
     `${otherRelease.out}\nledger: ${JSON.stringify(stagedGame)}`,
   );
+  const approvedAfter = ledger().games.find((entry) => entry.slug === SLUG);
+  const releasesAfter = JSON.stringify(approvedAfter?.releases);
   report(
     "the approved game is untouched by the second release",
-    ledger().games.find((entry) => entry.slug === SLUG)?.active === VERSION,
-    `ledger: ${JSON.stringify(ledger().games.find((entry) => entry.slug === SLUG))}`,
+    approvedAfter?.active === VERSION && releasesAfter === releasesBefore,
+    `before: ${releasesBefore}\nafter:  ${releasesAfter}`,
   );
 
   reproduceDist();
