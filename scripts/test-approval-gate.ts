@@ -15,9 +15,12 @@
  *   - --approve publishes exactly that one version, and nothing else
  *   - cutting 1.0.1 while 1.0.0 is approved leaves 1.0.0 deployed, keeps the
  *     new build staged and unpinnable, and still leaves one version in dist/
+ *   - once 1.0.1 is approved too, pinning back to 1.0.0 serves the older build
+ *     while dist/ carries both approved ones — a rollback, not an edit
  *
- * The last part is the routine case: every update is a new release, and the
- * gate has to hold while the previous version is already live and earning.
+ * The last parts are the routine cases: every update is a new release, and the
+ * gate has to hold while the previous version is live and earning; a rollback
+ * afterwards must move a pointer and nothing else.
 
  * Nothing touches this repo's releases.json, public/builds/ or dist/: all work
  * happens in a temp directory that is deleted on the way out. The release runs
@@ -32,6 +35,7 @@ const SLUG = "lucky-nines";
 const VERSION = "1.0.0";
 const VERSION_2 = "1.0.1";
 const REFERENCE = "fixture:approval-gate";
+const REFERENCE_2 = "fixture:rollback";
 
 /** A build that satisfies the packaging checks without the Bridge SDK. */
 const FIXTURE_HTML = `<!doctype html>
@@ -268,6 +272,64 @@ try {
     "check:builds still pins the page to the approved version",
     updatePage.code === 0,
     updatePage.out,
+  );
+
+  /* 7. Both versions approved: rolling back is a pointer move, not an edit. */
+  const approveSecond = run(
+    scriptPath("package-game.ts"),
+    [game, "--approve", VERSION_2, "--reference", REFERENCE_2],
+    tmp,
+  );
+  report(
+    "--approve accepts the second version and moves the page to it",
+    approveSecond.code === 0 && ledger().games[0]?.active === VERSION_2,
+    `${approveSecond.out}\nledger: ${JSON.stringify(ledger().games[0])}`,
+  );
+
+  const rollback = run(scriptPath("package-game.ts"), [game, "--pin", VERSION], tmp);
+  report(
+    "--pin rolls back to the earlier approved version",
+    rollback.code === 0 && ledger().games[0]?.active === VERSION,
+    `${rollback.out}\nledger: ${JSON.stringify(ledger().games[0])}`,
+  );
+
+  const bothApproved = ledger().games[0]?.releases.filter((release) => release.approval) ?? [];
+  report(
+    "both versions stay approved on record through the rollback",
+    bothApproved.length === 2 &&
+      bothApproved.some((release) => (release.approval as { reference?: string } | null)?.reference === REFERENCE_2),
+    `ledger: ${JSON.stringify(ledger().games[0])}`,
+  );
+
+  reproduceDist();
+  const rollbackStage = run(scriptPath("stage-builds.ts"), ["dist"], tmp);
+  report(
+    "stage-builds deploys every approved build",
+    rollbackStage.code === 0 && distVersions().includes(VERSION) && distVersions().includes(VERSION_2),
+    `${rollbackStage.out}\nversions: ${JSON.stringify(distVersions())}`,
+  );
+  report(
+    "the deploy carries both approved builds",
+    JSON.stringify(distVersions()) === JSON.stringify([VERSION, VERSION_2]),
+    `versions: ${JSON.stringify(distVersions())}`,
+  );
+
+  const rollbackCheck = run(scriptPath("check-builds.ts"), ["--dist", "dist"], tmp);
+  report(
+    "check:builds --dist accepts two approved builds",
+    rollbackCheck.code === 0 && /2 builds/.test(rollbackCheck.out),
+    rollbackCheck.out,
+  );
+
+  // read the answer off the page check itself rather than trusting the ledger:
+  // this is the line that says which build a player would actually load.
+  const pinnedUrl = `builds/${SLUG}/${VERSION}/index.html`;
+  const newerUrl = `builds/${SLUG}/${VERSION_2}/index.html`;
+  const servedCheck = run(scriptPath("check-builds.ts"), [], tmp);
+  report(
+    "the page serves the pinned version, not the newer one",
+    servedCheck.code === 0 && servedCheck.out.includes(pinnedUrl) && !servedCheck.out.includes(newerUrl),
+    servedCheck.out,
   );
 } finally {
   rmSync(tmp, { recursive: true, force: true });
