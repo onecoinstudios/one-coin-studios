@@ -13,7 +13,12 @@
  *   - --pin refuses a staged build and leaves the page alone
  *   - check:builds --dist refuses a staged build that is in dist/
  *   - --approve publishes exactly that one version, and nothing else
+ *   - cutting 1.0.1 while 1.0.0 is approved leaves 1.0.0 deployed, keeps the
+ *     new build staged and unpinnable, and still leaves one version in dist/
  *
+ * The last part is the routine case: every update is a new release, and the
+ * gate has to hold while the previous version is already live and earning.
+
  * Nothing touches this repo's releases.json, public/builds/ or dist/: all work
  * happens in a temp directory that is deleted on the way out. The release runs
  * with --no-runtime, so no browser is needed and the fixture stays fast.
@@ -25,6 +30,7 @@ import { join, resolve } from "node:path";
 /** A slug that is in the real slate, so check:builds also checks the page pin. */
 const SLUG = "lucky-nines";
 const VERSION = "1.0.0";
+const VERSION_2 = "1.0.1";
 const REFERENCE = "fixture:approval-gate";
 
 /** A build that satisfies the packaging checks without the Bridge SDK. */
@@ -198,6 +204,71 @@ try {
 
   const pageCheck = run(scriptPath("check-builds.ts"), [], tmp);
   report("check:builds accepts the page pin", pageCheck.code === 0, pageCheck.out);
+
+  /* 6. A routine update arrives while the approved version is already live. */
+  writeFileSync(
+    join(game, "index.html"),
+    FIXTURE_HTML.replace("Approval gate fixture", "Approval gate fixture, second cut"),
+  );
+
+  const secondRun = run(scriptPath("package-game.ts"), [game, "--release", VERSION_2, "--no-runtime"], tmp);
+  const current = ledger().games[0];
+  const secondRelease = current?.releases.find((release) => release.version === VERSION_2);
+
+  report(
+    "--release stages a second version",
+    secondRun.code === 0 && Boolean(secondRelease) && current.releases.length === 2,
+    `${secondRun.out}\nledger: ${JSON.stringify(current)}`,
+  );
+  report(
+    "the approved version is still the published one",
+    current?.active === VERSION && secondRelease?.approval === null,
+    `ledger: ${JSON.stringify(current)}`,
+  );
+  report(
+    "the new version stays in the repo for review",
+    existsSync(join(tmp, "public", "builds", SLUG, VERSION_2)),
+    `public/builds/${SLUG}: ${JSON.stringify(readdirSync(join(tmp, "public", "builds", SLUG)))}`,
+  );
+
+  const pinSecond = run(scriptPath("package-game.ts"), [game, "--pin", VERSION_2], tmp);
+  report(
+    "--pin refuses the unreviewed update",
+    pinSecond.code === 1 && new RegExp(`${VERSION_2.replace(/\./g, "\\.")} is staged`).test(pinSecond.out),
+    pinSecond.out,
+  );
+  report(
+    "the page is still on the approved version",
+    ledger().games[0]?.active === VERSION,
+    `ledger: ${JSON.stringify(ledger().games[0])}`,
+  );
+
+  reproduceDist();
+  const restaged = run(scriptPath("stage-builds.ts"), ["dist"], tmp);
+  report(
+    "stage-builds keeps the approved version deployed",
+    restaged.code === 0 && distVersions().includes(VERSION),
+    `${restaged.out}\nversions: ${JSON.stringify(distVersions())}`,
+  );
+  report(
+    "stage-builds withholds the new version",
+    !distVersions().includes(VERSION_2),
+    `${restaged.out}\nversions: ${JSON.stringify(distVersions())}`,
+  );
+  report(
+    "the deploy carries exactly the approved version",
+    JSON.stringify(distVersions()) === JSON.stringify([VERSION]),
+    `versions: ${JSON.stringify(distVersions())}`,
+  );
+
+  const updateCheck = run(scriptPath("check-builds.ts"), ["--dist", "dist"], tmp);
+  report("check:builds --dist accepts the deploy after the update", updateCheck.code === 0, updateCheck.out);
+  const updatePage = run(scriptPath("check-builds.ts"), [], tmp);
+  report(
+    "check:builds still pins the page to the approved version",
+    updatePage.code === 0,
+    updatePage.out,
+  );
 } finally {
   rmSync(tmp, { recursive: true, force: true });
 }
