@@ -97,6 +97,17 @@ jobs:
       - name: Test the bootstrap window
         run: bun run test:bootstrap
 
+      # A failing step is only useful if its way out is one flag away, and that
+      # has already slipped twice: one script treated --help as an output folder
+      # and pruned a directory by that name, another answered it with "Unknown
+      # option" and exit 2. The contract is now a fixture of its own. It reads
+      # the chain out of check-all.ts, resolves each step through package.json,
+      # and runs every command with --help, -h and --nope: exit 0 with a Usage
+      # block, or exit 2 naming the option. A script that starts treating
+      # --help as work fails here, not when someone needs it.
+      - name: Test the --help contract
+        run: bun run test:help
+
       # A released build is immutable, and the play page loads it from the
       # versioned path in releases.json. Recomposing each release's content
       # digest from the files in the repo proves the served copy is still the

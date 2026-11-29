@@ -29,12 +29,41 @@
  * Nothing touches this repo's releases.json, public/builds/ or dist/: all work
  * happens in a temp directory that is deleted on the way out. The release runs
  * with --no-runtime, so no browser is needed and the fixture stays fast.
+ *
+ * Exits 0 when every assertion passes, 1 when one fails, 2 on bad usage.
  */
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 import { readLedger, type Ledger } from "./lib/build-ledger.ts";
+
+function usage(): void {
+  console.log(
+    [
+      "Usage",
+      "  bun run test:approval",
+      "",
+      "  Builds a throwaway repo, cuts real releases into it and proves the approval",
+      "  gate from both sides: a staged build is withheld from dist/, refused by",
+      "  --pin and refused by check:builds --dist, while --approve publishes exactly",
+      "  that one version. Releases run with --no-runtime, so no browser is needed.",
+      "",
+      "Exits 0 when every assertion passes, 1 when one fails, 2 on bad usage.",
+    ].join("\n"),
+  );
+}
+
+if (process.argv.includes("--help") || process.argv.includes("-h")) {
+  usage();
+  process.exit(0);
+}
+
+const unknownOption = process.argv.slice(2).find((arg) => arg.startsWith("-"));
+if (unknownOption) {
+  console.error(`Unknown option ${unknownOption}`);
+  process.exit(2);
+}
 
 /** A slug that is in the real slate, so check:builds also checks the page pin. */
 const SLUG = "lucky-nines";

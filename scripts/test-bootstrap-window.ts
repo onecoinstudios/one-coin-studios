@@ -32,10 +32,39 @@
  * words it printed, so a message that stops naming the problem fails here too.
  * Nothing touches this repo's CNAME, public/ads.txt or src/games.ts: the copies
  * live in a temp directory that is deleted on the way out.
+ *
+ * Exits 0 when every assertion passes, 1 when one fails, 2 on bad usage.
  */
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+
+function usage(): void {
+  console.log(
+    [
+      "Usage",
+      "  bun run test:bootstrap",
+      "",
+      "  Runs the real check:monetization against a throwaway repo and asserts every",
+      "  edge of the first-deploy window: one valid window defers only ads.txt and",
+      "  the channel id, while a missing domain, an expired or over-long deadline, a",
+      "  placeholder reason, a placeholder ads.txt and a leftover window all fail.",
+      "",
+      "Exits 0 when every assertion passes, 1 when one fails, 2 on bad usage.",
+    ].join("\n"),
+  );
+}
+
+if (process.argv.includes("--help") || process.argv.includes("-h")) {
+  usage();
+  process.exit(0);
+}
+
+const unknownOption = process.argv.slice(2).find((arg) => arg.startsWith("-"));
+if (unknownOption) {
+  console.error(`Unknown option ${unknownOption}`);
+  process.exit(2);
+}
 
 const DAY_MS = 86_400_000;
 /** Mirrors the gate's own cap; the fixture exists to notice if it moves. */

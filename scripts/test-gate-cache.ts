@@ -31,12 +31,41 @@
  * decides whether a build runs, build-ledger decides what "the same build"
  * means, and a cache keyed on the second without watching it would keep passing
  * verdicts recorded against a digest definition that has since changed.
+ *
+ * Exits 0 when every assertion passes, 1 when one fails, 2 on bad usage.
  */
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 import { folderDigest } from "./lib/build-ledger.ts";
+
+function usage(): void {
+  console.log(
+    [
+      "Usage",
+      "  bun run test:gate-cache",
+      "",
+      "  Runs check:games against a throwaway repo with CHROME_PATH pointing at",
+      "  nothing, and proves the gate cache is keyed on the build's digest, the gate",
+      "  source and the digest definition: a changed build or harness gates again,",
+      "  while an unchanged one skips the browser.",
+      "",
+      "Exits 0 when every assertion passes, 1 when one fails, 2 on bad usage.",
+    ].join("\n"),
+  );
+}
+
+if (process.argv.includes("--help") || process.argv.includes("-h")) {
+  usage();
+  process.exit(0);
+}
+
+const unknownOption = process.argv.slice(2).find((arg) => arg.startsWith("-"));
+if (unknownOption) {
+  console.error(`Unknown option ${unknownOption}`);
+  process.exit(2);
+}
 
 /** Two builds, so "one cached, one changed" is a state the fixture can reach. */
 const SLUG = "test-build";
