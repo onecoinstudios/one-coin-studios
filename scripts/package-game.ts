@@ -3,14 +3,23 @@
  * package-game — turn a game build folder into a Playgama submission archive,
  * or refuse, with reasons.
  *
- *   bun run package:game public/test-build
+ *   bun run package:game games/test-build
  *   bun run package:game games/market-day --out builds/market-day-1.0.0.zip
- *   bun run package:game public/test-build --check        # validate, no zip
- *   bun run package:game public --all                     # validate every build folder
+ *   bun run package:game games/test-build --check         # validate, no zip
+ *   bun run package:game games/test-build --release 1.0.0 # publish at a pinned path
+ *   bun run package:game games/test-build --pin 0.9.0     # roll the page back
+ *   bun run package:game public --all                     # validate every served build
  *
  * A failed check means no archive is written at all: the point is to lose ten
  * seconds here rather than 1-5 business days in review. `--all` is what CI runs,
  * so a broken build folder cannot be pushed.
+ *
+ * `--release` closes the loop between the two copies of a build. It validates,
+ * gates, archives, then copies the folder to public/builds/<slug>/<version>/
+ * and records both the archive's hash and the folder's content digest in
+ * releases.json. That folder is never written again: a new build is a new
+ * version, and `--pin` moves the play page to an older one without touching a
+ * single file on disk.
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
@@ -18,6 +27,20 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 
 import { gateArchive, type GateResult } from "./lib/runtime-gate.ts";
+import {
+  BUILDS_DIR,
+  archiveContentsDigest,
+  copyBuild,
+  fileSha256,
+  findRelease,
+  folderDigest,
+  gameReleases,
+  readLedger,
+  releaseDir,
+  servedPath,
+  writeLedger,
+  type Release,
+} from "./lib/build-ledger.ts";
 
 /** Playgama: "the total size of all files in the archive does not exceed 300 MB". */
 const MAX_BYTES = 300 * 1024 * 1024;
@@ -90,12 +113,21 @@ function usage(): void {
     [
       bold("Usage"),
       "  bun run package:game <game-folder> [--out <archive.zip>] [--check]",
+      "  bun run package:game <game-folder> --release <version>",
+      "  bun run package:game <game-folder> --pin <version>",
       "  bun run package:game <root> --all",
       "",
-      "  --out     where to write the archive (default: builds/<folder>.zip)",
-      "  --check   static checks only: no archive, no browser",
-      "  --all     find every build folder under <root> and validate each, no archive",
+      "  --out       where to write the archive (default: builds/<folder>.zip)",
+      "  --check     static checks only: no archive, no browser",
+      "  --release   validate and gate, then publish the build at the immutable",
+      "              path public/builds/<slug>/<version>/ and record its digest",
+      "  --pin       point the play page at a recorded release (rollback); changes",
+      "              the ledger pointer and nothing else",
+      "  --all       find every build folder under <root> and validate each, no archive",
       "  --no-runtime  skip the headless browser gate (static checks only)",
+      "",
+      "A released version is immutable: the folder and the submitted archive keep",
+      "the same content digest, checked by `bun run check:builds` on every push.",
       "",
       "A packaged archive is also unpacked, served and loaded in headless Chrome:",
       "Bridge must initialise and the game must send game_ready, or no archive is",
@@ -148,7 +180,10 @@ function findGameFolders(root: string, dir = root, found: string[] = []): string
   }
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
-    if (entry.name === "node_modules" || entry.name === ".git" || entry.name === "builds") continue;
+    // `builds` is not skipped: the released copies under public/builds/ are
+    // exactly what must be validated. Submission archives are .zip files in a
+    // sibling folder, so they are never mistaken for a build.
+    if (entry.name === "node_modules" || entry.name === ".git") continue;
     findGameFolders(root, join(dir, entry.name), found);
   }
   return found;
@@ -468,6 +503,174 @@ function printGate(label: string, result: GateResult): void {
   }
 }
 
+/* ------------------------------- release ------------------------------- */
+
+function parseVersion(value: string | undefined, flag: string): string | null {
+  if (!value || !/^\d+\.\d+\.\d+$/.test(value)) {
+    console.error(red(`${flag} needs a version like 1.0.0`));
+    return null;
+  }
+  return value;
+}
+
+/**
+ * Roll back (or forward) by moving one pointer. The released folders are never
+ * touched, so a rollback cannot half-apply: the page either names a version
+ * that exists in the ledger or it names none.
+ */
+function pinGame(repoRoot: string, slug: string, version: string): number {
+  let ledger;
+  try {
+    ledger = readLedger(repoRoot);
+  } catch (error) {
+    console.error(red(`\nCould not read the release ledger: ${(error as Error).message}\n`));
+    return 2;
+  }
+
+  const releases = gameReleases(ledger, slug);
+  const release = findRelease(ledger, slug, version);
+  if (!releases || !release) {
+    const known = releases?.releases.map((entry) => entry.version).join(", ") || "none";
+    console.error(red(`\n${slug} has no release ${version}. Recorded: ${known}\n`));
+    return 1;
+  }
+
+  const dir = join(repoRoot, releaseDir(slug, version));
+  if (!existsSync(dir)) {
+    console.error(red(`\n${releaseDir(slug, version)} is missing — restore it, or pick another version.\n`));
+    return 1;
+  }
+
+  // Never point the page at a copy that no longer matches what was reviewed.
+  const served = folderDigest(dir);
+  if (served.digest !== release.digest) {
+    console.error(red(`\n${releaseDir(slug, version)} no longer matches release ${version}.`));
+    console.error(dim(`recorded ${release.digest}`));
+    console.error(dim(`on disk  ${served.digest}`));
+    console.error(dim("A released build is immutable: restore it, or cut a new version.\n"));
+    return 1;
+  }
+
+  const previous = releases.active;
+  if (previous === version) {
+    console.log(`\n${green(bold("Already pinned"))} ${slug} → ${version}\n`);
+    return 0;
+  }
+
+  releases.active = version;
+  writeLedger(repoRoot, ledger);
+
+  console.log(`\n${green(bold("Pinned"))} ${slug} → ${version} ${dim(`(was ${previous || "nothing"})`)}`);
+  console.log(`${dim("the page now loads")}  ${servedPath(slug, version)}`);
+  console.log(`${dim("submitted as")}       ${release.archive}`);
+  if (previous) console.log(dim(`\nSet it back with: bun run package:game games/${slug} --pin ${previous}\n`));
+  else console.log("");
+  return 0;
+}
+
+/**
+ * Validate, gate, archive, then publish the validated copy under a versioned
+ * immutable path and record the digests that tie the two copies together.
+ */
+async function releaseGame(
+  repoRoot: string,
+  root: string,
+  version: string,
+  noRuntime: boolean,
+): Promise<number> {
+  const slug = basename(root);
+  const target = join(repoRoot, BUILDS_DIR, slug, version);
+
+  let ledger;
+  try {
+    ledger = readLedger(repoRoot);
+  } catch (error) {
+    console.error(red(`\nCould not read the release ledger: ${(error as Error).message}\n`));
+    return 2;
+  }
+
+  if (findRelease(ledger, slug, version)) {
+    console.error(red(`\n${slug} ${version} is already in the ledger. A released version never changes.`));
+    console.error(dim("Bump the version for a new build; --pin moves the page back to this one.\n"));
+    return 1;
+  }
+  if (existsSync(target)) {
+    console.error(red(`\n${releaseDir(slug, version)} already exists on disk.`));
+    console.error(dim("Released folders are immutable — bump the version rather than overwrite it.\n"));
+    return 1;
+  }
+
+  const archiveRel = `builds/${slug}-${version}.zip`;
+  const archiveAbs = join(repoRoot, archiveRel);
+
+  const built = buildArchive(root, archiveAbs);
+  if (built.code !== 0 || !built.archive) return built.code;
+
+  const discard = (): void => {
+    rmSync(archiveAbs, { force: true });
+    rmSync(target, { recursive: true, force: true });
+  };
+
+  if (noRuntime) {
+    console.log(dim("\nRuntime gate skipped (--no-runtime).\n"));
+  } else {
+    const gate = await gateArchive(built.archive, { label: `${slug} ${version}` });
+    printGate(`${slug} ${version}`, gate);
+    if (!gate.ok) {
+      discard();
+      console.log(`\n${red(bold("Nothing released"))} ${dim("— the build would show a black screen.")}\n`);
+      return 1;
+    }
+  }
+
+  // Digest what the reviewer would run, copy the folder, then digest that. If
+  // the two disagree nothing is published, so the page can never serve a copy
+  // that differs from the archive.
+  const archived = archiveContentsDigest(built.archive);
+  const copied = copyBuild(root, target);
+  const served = folderDigest(target);
+
+  if (served.digest !== archived.digest || copied !== archived.files) {
+    discard();
+    console.error(red("\nThe copied build does not match the archive — nothing released."));
+    console.error(dim(`archive  ${archived.digest}  ${archived.files} files`));
+    console.error(dim(`served   ${served.digest}  ${served.files} files`));
+    console.log(dim("\nA .DS_Store, a symlink or a file that changed mid-copy can do this.\n"));
+    return 1;
+  }
+
+  const release: Release = {
+    version,
+    releasedAt: new Date().toISOString().slice(0, 10),
+    digest: served.digest,
+    archive: archiveRel,
+    archiveSha256: fileSha256(archiveAbs),
+    files: served.files,
+    bytes: served.bytes,
+  };
+
+  let game = gameReleases(ledger, slug);
+  if (!game) {
+    game = { slug, active: version, releases: [] };
+    ledger.games.push(game);
+  }
+  game.releases.push(release);
+  const previous = game.active;
+  game.active = version;
+  writeLedger(repoRoot, ledger);
+
+  console.log(`\n${green(bold("Released"))} ${slug} ${version}`);
+  console.log(`${dim("the page now loads")}  ${servedPath(slug, version)}`);
+  console.log(`${dim("content digest")}     ${release.digest}`);
+  console.log(`${dim("submitted as")}       ${release.archive}`);
+  console.log(`${dim("archive sha256")}     ${release.archiveSha256}`);
+  console.log(dim(`\nUpload that archive, then run: bun run check:builds\n`));
+  if (previous !== version) {
+    console.log(dim(`Roll back with: bun run package:game games/${slug} --pin ${previous}\n`));
+  }
+  return 0;
+}
+
 /* ------------------------------- all mode ------------------------------ */
 
 async function runAll(root: string, noRuntime: boolean): Promise<number> {
@@ -548,6 +751,8 @@ async function main(): Promise<number> {
   let checkOnly = false;
   let allMode = false;
   let noRuntime = false;
+  let releaseVersion: string | null = null;
+  let pinVersion: string | null = null;
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -566,6 +771,16 @@ async function main(): Promise<number> {
       }
     } else if (arg.startsWith("--out=")) {
       outPath = arg.slice("--out=".length);
+    } else if (arg === "--release" || arg.startsWith("--release=")) {
+      const value = arg === "--release" ? argv[(i += 1)] : arg.slice("--release=".length);
+      const parsed = parseVersion(value, "--release");
+      if (!parsed) return 2;
+      releaseVersion = parsed;
+    } else if (arg === "--pin" || arg.startsWith("--pin=")) {
+      const value = arg === "--pin" ? argv[(i += 1)] : arg.slice("--pin=".length);
+      const parsed = parseVersion(value, "--pin");
+      if (!parsed) return 2;
+      pinVersion = parsed;
     } else if (arg.startsWith("-")) {
       console.error(red(`Unknown option ${arg}`));
       usage();
@@ -585,6 +800,23 @@ async function main(): Promise<number> {
   if (!existsSync(root) || !statSync(root).isDirectory()) {
     console.error(red(`Not a folder: ${positional[0]}`));
     return 2;
+  }
+
+  if (releaseVersion && pinVersion) {
+    console.error(red("Pick one: --release publishes a build, --pin moves the ledger pointer."));
+    return 2;
+  }
+  if (releaseVersion && (allMode || outPath || checkOnly)) {
+    console.error(red("--release validates, gates and archives on its own. Drop --all, --out and --check."));
+    return 2;
+  }
+  if (pinVersion && (allMode || outPath || checkOnly || noRuntime)) {
+    console.error(red("--pin only moves the ledger pointer. Drop the other options."));
+    return 2;
+  }
+
+  if (pinVersion) {
+    return pinGame(resolve("."), basename(root), pinVersion);
   }
 
   if (allMode) {
@@ -620,6 +852,10 @@ async function main(): Promise<number> {
   if (checkOnly) {
     console.log(`\n${green(bold("Submittable"))} ${dim("(--check: no archive written)")}\n`);
     return 0;
+  }
+
+  if (releaseVersion) {
+    return releaseGame(resolve("."), root, releaseVersion, noRuntime);
   }
 
   const built = buildArchive(root, outPath);

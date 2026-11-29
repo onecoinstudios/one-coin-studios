@@ -47,6 +47,14 @@ jobs:
       - name: Validate game build folders
         run: bun run check:games
 
+      # A released build is immutable, and the play page loads it from the
+      # versioned path in releases.json. Recomposing each release's content
+      # digest from the files in the repo proves the served copy is still the
+      # one that was packaged for review — an edit to a released folder, or a
+      # page pinned to a version nobody released, fails here.
+      - name: Verify pinned game builds
+        run: bun run check:builds
+
       # Works out where the site will actually be served from, because both the
       # asset base path and the canonical URLs depend on it:
       #   custom domain      -> https://example.com        base /

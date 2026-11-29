@@ -13,6 +13,7 @@
     "preview": "vite preview",
     "package:game": "bun scripts/package-game.ts",
     "check:games": "bun scripts/package-game.ts public --all",
+    "check:builds": "bun scripts/check-builds.ts",
     "check:size": "bun scripts/check-size.ts"
   },
   "type": "module"

@@ -4,8 +4,9 @@ node_modules/
 # build output (GitHub Pages builds this in CI)
 dist/
 
-# game submission archives from `bun run package:game`
-builds/
+# game submission archives from `bun run package:game` (root only: the
+# released builds under public/builds/ are committed and served)
+/builds/
 
 # local env & secrets
 .env

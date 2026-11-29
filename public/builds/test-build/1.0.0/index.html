@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Coin Tap — One-Coin bridge test build</title>
+    <meta name="robots" content="noindex" />
+    <!--
+      Playgama Bridge. Required order: this script is first in <head>, loaded
+      normally (not async, not injected later), and initialization finishes
+      before the game starts. The file is vendored next to this page so the
+      build makes no external requests.
+    -->
+    <script src="playgama-bridge.js"></script>
+    <style>
+      :root {
+        --cream: #fbf3e2;
+        --ink: #3a2318;
+        --gold: #fdb92b;
+        --gold-deep: #f09b00;
+        --line: #e6d4b4;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        height: 100%;
+      }
+
+      body {
+        margin: 0;
+        overflow: hidden;
+        background: var(--cream);
+        color: var(--ink);
+        font-family: "Trebuchet MS", system-ui, sans-serif;
+        -webkit-font-smoothing: antialiased;
+        -webkit-user-select: none;
+        user-select: none;
+        -webkit-tap-highlight-color: transparent;
+        touch-action: manipulation;
+      }
+
+      .screen {
+        display: flex;
+        flex-direction: column;
+        height: 100%;
+        padding: clamp(10px, 2.5vmin, 20px);
+        gap: clamp(8px, 1.6vmin, 14px);
+      }
+
+      header {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 10px;
+        font-size: clamp(11px, 1.8vmin, 14px);
+      }
+
+      .brand {
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+      }
+
+      .state {
+        color: #7b6551;
+      }
+
+      .stage {
+        flex: 1 1 auto;
+        display: grid;
+        place-items: center;
+        min-height: 0;
+      }
+
+      .coin {
+        display: grid;
+        place-items: center;
+        width: min(38vmin, 220px);
+        aspect-ratio: 1;
+        border: 4px solid var(--ink);
+        border-radius: 50%;
+        background: radial-gradient(circle at 34% 28%, #ffe9a8, var(--gold) 58%, var(--gold-deep));
+        box-shadow: 0 8px 0 #c9c0aa;
+        font-size: min(15vmin, 84px);
+        font-weight: 800;
+        line-height: 1;
+        color: var(--ink);
+        cursor: pointer;
+        transition: transform 0.08s ease, box-shadow 0.08s ease;
+      }
+
+      .coin:active {
+        transform: translateY(4px) scale(0.97);
+        box-shadow: 0 4px 0 #c9c0aa;
+      }
+
+      .coin:focus-visible {
+        outline: 3px solid var(--gold-deep);
+        outline-offset: 4px;
+      }
+
+      .paused .coin {
+        filter: grayscale(0.6);
+        pointer-events: none;
+      }
+
+      .readout {
+        display: flex;
+        align-items: baseline;
+        justify-content: center;
+        gap: 0.5em;
+        font-size: clamp(22px, 5vmin, 40px);
+        font-weight: 800;
+      }
+
+      .readout small {
+        font-size: 0.42em;
+        font-weight: 700;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        color: #7b6551;
+      }
+
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 10px;
+      }
+
+      button.action {
+        font: inherit;
+        font-size: clamp(12px, 1.9vmin, 15px);
+        font-weight: 700;
+        padding: 0.7em 1.1em;
+        border: 3px solid var(--ink);
+        border-radius: 12px;
+        background: var(--gold);
+        color: var(--ink);
+        box-shadow: 0 4px 0 var(--ink);
+        cursor: pointer;
+      }
+
+      button.action:active {
+        transform: translateY(3px);
+        box-shadow: 0 1px 0 var(--ink);
+      }
+
+      button.action[hidden] {
+        display: none;
+      }
+
+      .log {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px 12px;
+        font-size: clamp(10px, 1.5vmin, 12px);
+        color: #7b6551;
+      }
+
+      .log b {
+        font-weight: 700;
+        color: var(--ink);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="screen" id="screen">
+      <header>
+        <span class="brand">Coin Tap · test build</span>
+        <span class="state" id="state">starting…</span>
+      </header>
+
+      <div class="stage">
+        <button class="coin" id="coin" type="button" aria-label="Tap the coin">1</button>
+      </div>
+
+      <p class="readout"><span id="coins">0</span> <small>coins</small></p>
+      <p class="readout" style="font-size: clamp(12px, 2vmin, 15px); font-weight: 700">
+        <span id="level">level 1</span> <small id="progress">0 / 10 taps</small>
+      </p>
+
+      <div class="actions">
+        <button class="action" id="rewarded" type="button" hidden>Watch ad · +25</button>
+        <button class="action" id="interstitial" type="button">Show interstitial</button>
+      </div>
+
+      <ul class="log" id="log"></ul>
+    </div>
+
+    <script src="game.js"></script>
+  </body>
+</html>
