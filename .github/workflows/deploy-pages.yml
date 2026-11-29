@@ -48,7 +48,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .cache
-          key: game-gate-${{ hashFiles('public/builds/**', 'scripts/lib/runtime-gate.ts', 'scripts/lib/gate-cache.ts') }}
+          key: game-gate-${{ hashFiles('public/builds/**','scripts/lib/runtime-gate.ts','scripts/lib/build-ledger.ts','scripts/lib/gate-cache.ts') }}
           restore-keys: |
             game-gate-
 

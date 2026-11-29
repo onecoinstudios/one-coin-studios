@@ -12,8 +12,9 @@
  *
  *   - a changed digest misses — editing a build's bytes is a new build, and it
  *     gates instead of inheriting the old pass
- *   - a changed harness misses — editing the probe or the browser retires every
- *     entry, and saving afterwards keeps only the current harness's entries
+ *   - a changed harness misses — editing the probe, the digest definition or the
+ *     browser retires every entry, and saving afterwards keeps only the current
+ *     harness's entries
  *   - a cached pass and a missed one are told apart end to end — the run that
  *     must gate reports the failure, the run that must skip still reports a pass
  *
@@ -24,9 +25,12 @@
  * working fails here rather than showing up as a red build later.
  *
  * Everything happens in a temp copy of scripts/, deleted on the way out: the
- * harness fingerprint is taken from the gate source next to gate-cache.ts, so
+ * harness fingerprint is taken from the sources next to gate-cache.ts, so
  * editing that copy is how the "gate changed" case is produced without touching
- * the real scripts/.
+ * the real scripts/. Both fingerprinted files get their own phase: runtime-gate
+ * decides whether a build runs, build-ledger decides what "the same build"
+ * means, and a cache keyed on the second without watching it would keep passing
+ * verdicts recorded against a digest definition that has since changed.
  */
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -322,6 +326,34 @@ try {
       count(afterReharness.out, CACHED) === 1 &&
       count(afterReharness.out, GATED) === 1,
     afterReharness.out,
+  );
+
+  /* 9. The digest definition is part of the harness too. */
+  driver("remember", secondDigest);
+  report(
+    "both builds are cached under the new gate before the edit",
+    hit(firstDigest) !== null && hit(secondDigest) !== null,
+    `first: ${JSON.stringify(hit(firstDigest))}\nsecond: ${JSON.stringify(hit(secondDigest))}`,
+  );
+
+  const ledgerSource = join(tmp, "scripts", "lib", "build-ledger.ts");
+  writeFileSync(ledgerSource, `${readFileSync(ledgerSource, "utf8")}\n// digest definition changed\n`);
+  report(
+    "editing the digest definition leaves the build's digest alone",
+    folderDigest(secondDir).digest === secondDigest,
+    `digest is now ${folderDigest(secondDir).digest}`,
+  );
+  report(
+    "editing the digest definition retires the cached passes",
+    hit(firstDigest) === null && hit(secondDigest) === null,
+    `first: ${JSON.stringify(hit(firstDigest))}\nsecond: ${JSON.stringify(hit(secondDigest))}`,
+  );
+
+  const rekeyed = checkGames();
+  report(
+    "a changed digest definition gates every build again",
+    rekeyed.code === 1 && count(rekeyed.out, GATED) === 2 && count(rekeyed.out, CACHED) === 0,
+    rekeyed.out,
   );
 } finally {
   rmSync(tmp, { recursive: true, force: true });

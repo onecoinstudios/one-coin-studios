@@ -7,13 +7,19 @@
  * contents, and the gate that ran it — so both go into the key:
  *
  *   digest   the same content digest releases.json records for a build
- *   harness  hash of runtime-gate.ts (probe, launch flags, timeouts) plus the
- *            browser binary that would run it (its version, or its size and
- *            mtime when `--version` is unavailable)
+ *   harness  hash of the gate's own sources — runtime-gate.ts (probe, launch
+ *            flags, timeouts) and build-ledger.ts, which defines the digest
+ *            being keyed on — plus the browser binary that would run it (its
+ *            version, or its size and mtime when `--version` is unavailable)
  *
  * An unchanged build under an unchanged gate is a hit and skips the launch. A
  * changed build is a new digest; an upgraded browser or an edited probe is a new
  * harness, which invalidates every entry at once. Either way it gates in full.
+ *
+ * build-ledger.ts is in the harness because it is where the digest comes from:
+ * if folderDigest starts hashing or ignoring something else, the old digests no
+ * longer name the same bytes, and every verdict recorded under them is about a
+ * build that no longer exists in that form.
  *
  * Only passes are stored. A failure is never remembered: a red build must be
  * re-run and seen rather than reported from a file, and caching it would pin a
@@ -34,6 +40,13 @@ export const GATE_CACHE_FILE = ".cache/gate-cache.json";
 
 /** Newest entries kept. Well past any plausible catalogue; bounds the file. */
 const MAX_ENTRIES = 200;
+
+/**
+ * The sources a verdict depends on, resolved next to this module. Both are read
+ * as text so a comment-only edit still counts: what matters is that the code
+ * changed, not that it compiled to something different.
+ */
+const HARNESS_SOURCES = ["runtime-gate.ts", "build-ledger.ts"] as const;
 
 export type GateCacheEntry = {
   /** Fingerprint of the gate that produced this verdict — see harnessFingerprint. */
@@ -85,18 +98,23 @@ function browserIdentity(browser: string | null): string {
 }
 
 /**
- * Hash of everything a verdict depends on besides the build: the gate's source
- * and the browser that runs it. Editing the probe or the launch flags retires
- * every cached pass, which is what keeps this from vouching for a gate that no
- * longer exists.
+ * Hash of everything a verdict depends on besides the build's contents: the
+ * sources of the gate and the browser that runs it. Editing the probe, the
+ * launch flags, or the digest definition retires every cached pass, which is
+ * what keeps this from vouching for a gate that no longer exists.
+ *
+ * harnessDir is the directory those sources sit in — lib/ — so the caller does
+ * not have to name each file, and adding one here cannot be forgotten at a call
+ * site.
  */
-export function harnessFingerprint(gateSourcePath: string, browser: string | null): string {
-  return sha256(`${readFileSync(gateSourcePath, "utf8")}\n${browserIdentity(browser)}`);
+export function harnessFingerprint(harnessDir: string, browser: string | null): string {
+  const sources = HARNESS_SOURCES.map((name) => `${name}\n${readFileSync(join(harnessDir, name), "utf8")}`);
+  return sha256(`${sources.join("\n---\n")}\n${browserIdentity(browser)}`);
 }
 
 export function openGateCache(repoRoot: string): GateCache {
   const file = join(repoRoot, GATE_CACHE_FILE);
-  const harness = harnessFingerprint(join(import.meta.dir, "runtime-gate.ts"), findBrowser());
+  const harness = harnessFingerprint(import.meta.dir, findBrowser());
   const entries = readEntries(file);
 
   return {
