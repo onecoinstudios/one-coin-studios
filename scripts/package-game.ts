@@ -15,6 +15,11 @@
  * seconds here rather than 1-5 business days in review. `--all` is what CI runs,
  * so a broken build folder cannot be pushed.
  *
+ * The runtime gate is the slow one, so `--all` remembers each build's pass by
+ * content digest (`.cache/gate-cache.json`): pushing an unchanged catalogue
+ * does not relaunch a browser per folder, while a changed build is a new digest
+ * and still runs.
+ *
  * `--release` closes the loop between the two copies of a build. It validates,
  * gates, archives, then copies the folder to public/builds/<slug>/<version>/
  * and records both the archive's hash and the folder's content digest in
@@ -33,6 +38,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 
+import { openGateCache, type GateCacheEntry } from "./lib/gate-cache.ts";
 import { gateArchive, type GateResult } from "./lib/runtime-gate.ts";
 import {
   BUILDS_DIR,
@@ -134,6 +140,7 @@ function usage(): void {
       "  --reference what that approval is recorded as: console id, review email, anything",
       "  --pin       move the play page to another approved release (rollback)",
       "  --all       find every build folder under <root> and validate each, no archive",
+      "              (a build whose digest already passed skips the browser)",
       "  --no-runtime  skip the headless browser gate (static checks only)",
       "",
       "A released version is immutable: the folder and the submitted archive keep",
@@ -514,6 +521,18 @@ function printGate(label: string, result: GateResult): void {
   }
 }
 
+/**
+ * A pass the browser already gave this exact build. Same check, same wording,
+ * so a green log still means "this build runs" — only the timing and the source
+ * of the verdict change.
+ */
+function printCachedGate(cached: GateCacheEntry): void {
+  const when = `${cached.at}, ${cached.platform ?? "browser"}`;
+  console.log(
+    `${green("PASS")}  Runtime: Bridge initialises and game_ready fires${dim(`  (cached — unchanged build, passed ${when})`)}`,
+  );
+}
+
 /* ------------------------------- release ------------------------------- */
 
 function parseVersion(value: string | undefined, flag: string): string | null {
@@ -757,9 +776,13 @@ async function releaseGame(
 
 /* ------------------------------- all mode ------------------------------ */
 
-async function runAll(root: string, noRuntime: boolean): Promise<number> {
+async function runAll(root: string, noRuntime: boolean, repoRoot: string): Promise<number> {
   const folders = findGameFolders(root);
   const label = basename(root);
+  // Opening the cache costs one `browser --version`, so it is only worth doing
+  // when the gate is going to run at all.
+  const cache = noRuntime ? null : openGateCache(repoRoot);
+  let reused = 0;
 
   if (folders.length === 0) {
     console.error(red(`\nNo build folders under ${root}`));
@@ -795,20 +818,32 @@ async function runAll(root: string, noRuntime: boolean): Promise<number> {
     }
 
     // Package it and run it: in CI this is the last thing standing between a
-    // green build and a reviewer staring at a black screen.
+    // green build and a reviewer staring at a black screen. It is also the slow
+    // check, so a build whose bytes have not changed since the browser last
+    // passed it skips the launch; anything else is a new digest and gates.
+    const digest = folderDigest(folder).digest;
+    const cached = cache?.hit(digest);
     const tempDir = mkdtempSync(join(tmpdir(), "playgama-gate-"));
     const tempArchive = join(tempDir, "build.zip");
     const built = buildArchive(folder, tempArchive, { quiet: true });
     if (built.code !== 0 || !built.archive) {
       failed.push(`${name} (archive)`);
+    } else if (cached) {
+      printCachedGate(cached);
+      reused += 1;
     } else {
       const gate = await gateArchive(built.archive, { label: name });
       printGate(name, gate);
       if (!gate.ok) failed.push(`${name} (runtime)`);
+      else cache?.remember(digest, gate);
     }
     rmSync(tempDir, { recursive: true, force: true });
     console.log("");
   }
+
+  // Passes earned by folders that checked out are worth keeping even when a
+  // later one failed: the next run then spends its browser time on the failure.
+  cache?.save();
 
   if (failed.length > 0) {
     console.log(`${red(bold("Refusing"))} — ${failed.length} of ${folders.length} not submittable:`);
@@ -817,7 +852,15 @@ async function runAll(root: string, noRuntime: boolean): Promise<number> {
     return 1;
   }
 
-  console.log(`${green(bold("All clear"))} ${dim(`— ${label}: ${folders.length} submittable build ${folders.length === 1 ? "folder" : "folders"}`)}\n`);
+  console.log(
+    `${green(bold("All clear"))} ${dim(`— ${label}: ${folders.length} submittable build ${folders.length === 1 ? "folder" : "folders"}`)}`,
+  );
+  if (reused > 0) {
+    console.log(
+      dim(`        ${reused} of ${folders.length} skipped the browser — build digest unchanged since its last pass`),
+    );
+  }
+  console.log("");
   return 0;
 }
 
@@ -929,7 +972,7 @@ async function main(): Promise<number> {
       console.error(red("--all validates every folder; it cannot write one archive. Drop --out."));
       return 2;
     }
-    return runAll(root, noRuntime);
+    return runAll(root, noRuntime, resolve("."));
   }
 
   const { files, results } = runChecks(root);

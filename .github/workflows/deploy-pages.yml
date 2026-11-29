@@ -39,6 +39,19 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      # The runtime gate is the only check that launches a browser, so its cost
+      # tracks the catalogue. Each pass is cached under the build's content
+      # digest; the key moves when any build or the gate itself changes, and the
+      # restore-keys prefix still brings back the verdicts for builds that did
+      # not. A miss only means the browser runs, so a cold cache is safe.
+      - name: Restore runtime-gate results
+        uses: actions/cache@v4
+        with:
+          path: .cache
+          key: game-gate-${{ hashFiles('public/builds/**', 'scripts/lib/runtime-gate.ts', 'scripts/lib/gate-cache.ts') }}
+          restore-keys: |
+            game-gate-
+
       # Every Playgama build folder under public/ must be submittable: root
       # index.html, bridge config, no external URLs or browser storage, and it
       # must actually run — each archive is unpacked, served and loaded in

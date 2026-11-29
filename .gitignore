@@ -8,6 +8,9 @@ dist/
 # released builds under public/builds/ are committed and served)
 /builds/
 
+# local caches (runtime-gate passes keyed by build digest; CI restores this)
+.cache/
+
 # local env & secrets
 .env
 .env.*
