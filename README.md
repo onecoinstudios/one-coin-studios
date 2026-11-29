@@ -32,9 +32,13 @@ specific one).
 bun run package:game games/<slug> --release 1.0.0
 ```
 
-This runs the static checks, then loads the build in headless Chrome (Bridge
-must initialise and the game must send `game_ready`), copies it to the
-immutable `public/builds/<slug>/1.0.0/`, and records its content digest and
+This runs the static checks, then loads the build in headless Chrome as a fake
+Playgama platform: Bridge must initialise, the game must send `game_ready`, and
+an interstitial and a rewarded ad must both run to completion. The gate fails if
+either errors, never opens or closes, never reaches the platform, or the game
+throws while the ad is up — mock would have answered "not supported" and let a
+broken advertising path through to review. It then copies the build to the
+immutable `public/builds/<slug>/1.0.0/` and records its content digest and
 archive hash in `releases.json`. The archive to submit is written to
 `builds/<slug>-1.0.0.zip` (gitignored). A released folder is never edited — a
 fix is `1.0.1`. Commit `public/builds/` and `releases.json`.
@@ -107,7 +111,7 @@ bootstrap cannot become where a placeholder lives.
 
 | step | proves |
 | --- | --- |
-| `check:games` | every build folder is submittable (Bridge runs in Chrome) |
+| `check:games` | every build folder is submittable (Bridge runs in Chrome, both ads complete) |
 | `test:approval` | a staged build cannot reach `dist/`, `--pin` or the page |
 | `test:gate-cache` | a skipped browser pass is keyed on the build and the gate |
 | `test:bootstrap` | the first-deploy window expires, caps and refuses on its own |

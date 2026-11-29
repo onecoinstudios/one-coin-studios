@@ -14,6 +14,17 @@
  *
  * A probe is injected into the served copy of index.html only — never into the
  * archive — so the signal works for any game, not just ones we wrote.
+ *
+ * The build does not run as Bridge's mock platform. Mock is deliberately inert:
+ * it reports no ad support and rejects what it does not have, so a build that
+ * is green here could still reach review with a broken advertising path — and
+ * advertising is the entire reason this studio ships games. Instead the gate
+ * rewrites the served copy's config to force Bridge's qa_tool platform, which
+ * is a real platform bridge inside the SDK driven by messages from a host, and
+ * stands up a host for it (PLATFORM_HOST below). The build then sees a platform
+ * that can show ads, so an interstitial and a rewarded ad run Bridge's own
+ * advertisement module, ad state machine, pause and audio handling. If either
+ * errors, fails or never completes, the gate fails.
  */
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -42,6 +53,12 @@ const BROWSER_CANDIDATES = [
 const PROBE = `<script>(function(){
   var p = window.__probe = { hasBridge:false, initialized:false, ready:false, platform:null, errors:[] };
   window.addEventListener("error", function(e){ p.errors.push(String((e && e.message) || e)); });
+  // A rejected then() is swallowed by the SDK's promise chains, which is how an
+  // ad handler that throws can still look like a game that simply never starts.
+  window.addEventListener("unhandledrejection", function(e){
+    var reason = e && e.reason;
+    p.errors.push("unhandled rejection: " + String((reason && (reason.message || reason)) || reason));
+  });
   // The SDK hands out a platform object whose sendMessage read is trapped: an
   // own property and a prototype patch are both invisible to it. Wrapping the
   // objects the game actually holds is the only interception that sticks.
@@ -108,6 +125,140 @@ const PROBE = `<script>(function(){
   if (window.bridge) adopt(window.bridge);
 })();</script>`;
 
+/**
+ * The platform the gate pretends to be. Bridge exposes qa_tool as a real
+ * platform bridge: it speaks a documented message protocol to a host and takes
+ * its capabilities from the host's handshake reply, including ad support. That
+ * makes it the one platform a local run can put behind a game without a real
+ * store or network — and unlike mock, it can show ads.
+ */
+const FAKE_PLATFORM_ID = "qa_tool";
+
+/**
+ * The host side of that protocol, injected before any game script.
+ *
+ * It answers the handshake (claiming interstitial and rewarded support), the
+ * storage and player reads Bridge waits on — an unanswered storage read blocks
+ * a game forever, which would look like "never sent game_ready" rather than a
+ * harness fault — and it plays an ad when one is requested, reporting the same
+ * start/open/close states a real platform reports. Everything is recorded in
+ * window.__gatePlatform so the gate can prove the request crossed the wire.
+ */
+const PLATFORM_HOST = `<script>(function(){
+  var SOURCE = "gate-platform";
+  var host = window.__gatePlatform = { id: "qa_tool", handshakes: 0, storage: {}, requests: [], errors: [], replies: 0 };
+
+  function post(message){
+    try {
+      message.source = SOURCE;
+      host.replies += 1;
+      window.postMessage(message, "*");
+    } catch (error) {
+      host.errors.push("postMessage: " + error);
+    }
+  }
+
+  function ad(action, status){
+    post({ type: "advertisement", action: action, payload: { status: status } });
+  }
+
+  window.addEventListener("message", function(event){
+    var data = event.data;
+    if (!data || typeof data !== "object" || data.source === SOURCE) return;
+    var type = data.type;
+    var action = data.action;
+    var options = data.options || {};
+    if (!type || !action) return;
+
+    try {
+      if (type === "platform" && action === "initialize") {
+        host.handshakes += 1;
+        post({
+          type: "platform",
+          action: "initialize",
+          supportedFeatures: ["isInterstitialSupported", "isRewardedSupported"],
+          config: { platformLanguage: "en" }
+        });
+        return;
+      }
+
+      // The player request is its own module, and Bridge waits on it during
+      // initialize() with no timeout — an unanswered one hangs every build.
+      if (type === "player" && action === "get_player") {
+        post({ type: "player", action: "get_player", id: data.id, player: { isAuthorized: false } });
+        return;
+      }
+
+      if (type === "platform" && action === "get_server_time") {
+        post({ type: "platform", action: "get_server_time", id: data.id, time: Date.now() });
+        return;
+      }
+
+      if (type === "storage" && action === "get_data_from_storage") {
+        var stored = {};
+        stored[options.key] = Object.prototype.hasOwnProperty.call(host.storage, options.key) ? host.storage[options.key] : null;
+        post({ type: "storage", action: "get_data_from_storage", id: data.id, storage: stored });
+        return;
+      }
+
+      if (type === "storage" && action === "set_data_to_storage") {
+        host.storage[options.key] = options.value;
+        return;
+      }
+
+      if (type === "storage" && action === "delete_data_from_storage") {
+        delete host.storage[options.key];
+        return;
+      }
+
+      if (type === "advertisement" && (action === "interstitial" || action === "reward")) {
+        host.requests.push({ action: action, placement: options.placement === undefined ? null : options.placement });
+        if (action === "interstitial") {
+          ad("interstitial", "start");
+          setTimeout(function(){ ad("interstitial", "open"); }, 40);
+          setTimeout(function(){ ad("interstitial", "close"); }, 80);
+        } else {
+          ad("reward", "start");
+          setTimeout(function(){ ad("reward", "open"); }, 40);
+          setTimeout(function(){ ad("reward", "rewarded"); }, 80);
+          setTimeout(function(){ ad("reward", "close"); }, 120);
+        }
+      }
+    } catch (error) {
+      host.errors.push((type || "?") + "/" + (action || "?") + ": " + error);
+    }
+  });
+})();</script>`;
+
+/** Everything injected ahead of the build's own scripts. */
+const INJECTION = `${PLATFORM_HOST}\n${PROBE}`;
+
+/**
+ * Installs the ad listeners and asks for an interstitial. Both ad paths are
+ * driven the way a game drives them — the public advertisement API — so what
+ * runs is Bridge's own module, not a stand-in for it.
+ */
+const ADS_INTERSTITIAL = `(function(){
+  var probe = window.__probe;
+  probe.ads = { supported: false, rewardedSupported: false, states: { interstitial: [], rewarded: [] }, errors: [] };
+  var ad;
+  try { ad = window.bridge.advertisement; } catch (error) { probe.ads.errors.push("bridge.advertisement: " + error); return false; }
+  if (!ad) { probe.ads.errors.push("the build exposes no bridge.advertisement"); return false; }
+  probe.ads.supported = !!ad.isInterstitialSupported;
+  probe.ads.rewardedSupported = !!ad.isRewardedSupported;
+  try {
+    ad.on(window.bridge.EVENT_NAME.INTERSTITIAL_STATE_CHANGED, function(state){ probe.ads.states.interstitial.push(String(state)); });
+    ad.on(window.bridge.EVENT_NAME.REWARDED_STATE_CHANGED, function(state){ probe.ads.states.rewarded.push(String(state)); });
+  } catch (error) { probe.ads.errors.push("ad listener: " + error); }
+  try { ad.showInterstitial(); } catch (error) { probe.ads.errors.push("showInterstitial threw: " + error); }
+  return true;
+})()`;
+
+const ADS_REWARDED = `(function(){
+  try { window.bridge.advertisement.showRewarded(); } catch (error) { window.__probe.ads.errors.push("showRewarded threw: " + error); }
+  return true;
+})()`;
+
 export type ProbeState = {
   hasBridge: boolean;
   initialized: boolean;
@@ -116,12 +267,33 @@ export type ProbeState = {
   errors: string[];
 };
 
+/** What the page's bridge.advertisement reported while ads were driven. */
+export type AdStates = {
+  supported: boolean;
+  rewardedSupported: boolean;
+  states: { interstitial: string[]; rewarded: string[] };
+  errors: string[];
+};
+
+/** The advertising half of the gate: both ad paths, start to finish. */
+export type RevenueCheck = {
+  ok: boolean;
+  reason: string | null;
+  /** Ad states Bridge emitted, in order: loading → opened → closed, etc. */
+  interstitial: string[];
+  rewarded: string[];
+  /** Ad actions the fake platform actually received. */
+  requested: string[];
+};
+
 export type GateResult = {
   ok: boolean;
   probe: ProbeState | null;
   reason: string | null;
   exceptions: string[];
   externalRequests: string[];
+  /** Null when the build never became ready, so no ad could be shown. */
+  revenue: RevenueCheck | null;
   durationMs: number;
 };
 
@@ -240,12 +412,12 @@ function injectionTarget(html: string): string {
   const head = html.match(/<head[^>]*>/i);
   if (head && head.index !== undefined) {
     const at = head.index + head[0].length;
-    return html.slice(0, at) + "\n" + PROBE + "\n" + html.slice(at);
+    return html.slice(0, at) + "\n" + INJECTION + "\n" + html.slice(at);
   }
   // No <head>: put it before the first script so it still runs first.
   const script = html.search(/<script/i);
-  if (script >= 0) return html.slice(0, script) + PROBE + "\n" + html.slice(script);
-  return PROBE + "\n" + html;
+  if (script >= 0) return html.slice(0, script) + INJECTION + "\n" + html.slice(script);
+  return INJECTION + "\n" + html;
 }
 
 function contentType(path: string): string {
@@ -278,6 +450,134 @@ function contentType(path: string): string {
 
 export type GateOptions = { timeoutMs?: number; label?: string };
 
+/** How long one ad gets to reach a terminal state, in ms. */
+const AD_TIMEOUT_MS = 6000;
+
+/**
+ * Show both ad types against the fake platform and report what happened.
+ *
+ * This is the only place the advertising path runs before Playgama review, so
+ * the verdict is deliberately strict: an ad that Bridge skipped, that failed,
+ * that never closed, that never reached the platform, or that threw inside the
+ * game is a failure. Earning is the point of the build; a green gate that never
+ * asked for an ad would be vouching for the one path it did not test.
+ */
+async function exerciseAds(
+  cdp: Cdp,
+  sessionId: string,
+  probe: ProbeState,
+  result: GateResult,
+): Promise<RevenueCheck> {
+  const report: RevenueCheck = { ok: false, reason: null, interstitial: [], rewarded: [], requested: [] };
+
+  if (probe.platform !== FAKE_PLATFORM_ID) {
+    report.reason = `the fake platform was not used — Bridge reports "${
+      probe.platform ?? "none"
+    }" (does the build bundle a Bridge version that supports qa_tool?)`;
+    return report;
+  }
+
+  /** Run an expression and read its JSON value back, or null if it is not one. */
+  const evaluate = async (expression: string): Promise<unknown> => {
+    const evaluated = await cdp.send("Runtime.evaluate", { expression, returnByValue: true }, sessionId);
+    const value = (evaluated?.result as Json | undefined)?.value;
+    if (typeof value !== "string") return null;
+    try {
+      return JSON.parse(value);
+    } catch {
+      return null;
+    }
+  };
+
+  const readAds = async (): Promise<AdStates | null> =>
+    (await evaluate("JSON.stringify((window.__probe && window.__probe.ads) || null)")) as AdStates | null;
+
+  /** Poll until the ad reaches closed/failed, so a slow platform is not a fail. */
+  const settle = async (which: "interstitial" | "rewarded"): Promise<AdStates | null> => {
+    const deadline = Date.now() + AD_TIMEOUT_MS;
+    let last: AdStates | null = null;
+    while (Date.now() < deadline) {
+      const state = await readAds();
+      if (state) {
+        last = state;
+        if (state.states[which].includes("closed") || state.states[which].includes("failed")) return state;
+      }
+      await Bun.sleep(80);
+    }
+    return last;
+  };
+
+  const before = result.exceptions.length;
+
+  await evaluate(ADS_INTERSTITIAL);
+
+  let state = await settle("interstitial");
+  report.interstitial = state?.states.interstitial ?? [];
+
+  if (!state) return { ...report, reason: "the page reported no ad state to read" };
+  if (state.errors.length > 0) return { ...report, reason: state.errors[0] };
+  if (!state.supported) {
+    return {
+      ...report,
+      reason: "the build does not support interstitials (advertisement.interstitial.disable in its config?), so it can never be paid for an ad",
+    };
+  }
+  if (report.interstitial.includes("failed")) {
+    return { ...report, reason: "the interstitial ended in failed — a player would see no ad and the studio would earn nothing" };
+  }
+  if (!report.interstitial.includes("closed")) {
+    return {
+      ...report,
+      reason: `the interstitial never closed (states: ${report.interstitial.join(" → ") || "none"})`,
+    };
+  }
+
+  await evaluate(ADS_REWARDED);
+
+  state = await settle("rewarded");
+  report.rewarded = state?.states.rewarded ?? [];
+
+  if (!state?.rewardedSupported) {
+    return {
+      ...report,
+      reason: "the build does not support rewarded ads (advertisement.rewarded.disable in its config?), so a player can never be offered a reward",
+    };
+  }
+  if (report.rewarded.includes("failed")) {
+    return { ...report, reason: "the rewarded ad ended in failed — a player who watched it would get nothing" };
+  }
+  if (!report.rewarded.includes("rewarded")) {
+    return {
+      ...report,
+      reason: `the rewarded ad closed without rewarding (states: ${report.rewarded.join(" → ") || "none"})`,
+    };
+  }
+  if (!report.rewarded.includes("closed")) {
+    return { ...report, reason: `the rewarded ad never closed (states: ${report.rewarded.join(" → ")})` };
+  }
+
+  const host = (await evaluate(
+    "JSON.stringify((window.__gatePlatform && { requests: window.__gatePlatform.requests, errors: window.__gatePlatform.errors }) || null)",
+  )) as { requests: Array<{ action: string }>; errors: string[] } | null;
+
+  report.requested = (host?.requests ?? []).map((entry) => String(entry.action));
+
+  if (host?.errors?.length) {
+    return { ...report, reason: `the fake platform hit an error: ${host.errors[0]}` };
+  }
+  if (!report.requested.includes("interstitial") || !report.requested.includes("reward")) {
+    return {
+      ...report,
+      reason: `an ad call never reached the platform (it received: ${report.requested.join(", ") || "nothing"})`,
+    };
+  }
+  if (result.exceptions.length > before) {
+    return { ...report, reason: `the game threw while the ad was showing: ${result.exceptions[before]}` };
+  }
+
+  return { ...report, ok: true };
+}
+
 /**
  * Unpack, serve, load, and require Bridge initialisation plus game_ready.
  * Everything is loopback-only and torn down before returning.
@@ -291,6 +591,7 @@ export async function gateArchive(archivePath: string, options: GateOptions = {}
     reason: null,
     exceptions: [],
     externalRequests: [],
+    revenue: null,
     durationMs: 0,
   };
 
@@ -321,6 +622,20 @@ export async function gateArchive(archivePath: string, options: GateOptions = {}
     if (!existsSync(join(dir, "index.html"))) {
       result.reason = "the archive has no index.html at its root";
       return result;
+    }
+
+    // Force the fake platform in the served copy's config only. Mock would hide
+    // the advertising path; the archive itself keeps the config Playgama ships.
+    const configPath = join(dir, "playgama-bridge-config.json");
+    if (existsSync(configPath)) {
+      try {
+        const config = JSON.parse(readFileSync(configPath, "utf8")) as Json;
+        config.forciblySetPlatformId = FAKE_PLATFORM_ID;
+        writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`);
+      } catch (error) {
+        result.reason = `could not read playgama-bridge-config.json to force the fake platform: ${(error as Error).message}`;
+        return result;
+      }
     }
 
     // Serve the unpacked archive with the probe added to the served copy only.
@@ -434,16 +749,37 @@ export async function gateArchive(archivePath: string, options: GateOptions = {}
 
     result.probe = probe;
 
-    if (probe.ready) {
-      result.ok = true;
-    } else if (!probe.hasBridge) {
-      result.reason = "window.bridge never appeared — the Bridge script is missing or did not load";
-    } else if (!probe.initialized) {
-      result.reason = "bridge.initialize() never resolved — the game may be stuck waiting on a platform";
-    } else {
-      result.reason = "Bridge initialised but the game never sent game_ready, so the platform waits forever";
+    if (!probe.ready) {
+      if (!probe.hasBridge) {
+        result.reason = "window.bridge never appeared — the Bridge script is missing or did not load";
+      } else if (!probe.initialized) {
+        result.reason = "bridge.initialize() never resolved — the game may be stuck waiting on a platform";
+      } else {
+        result.reason = "Bridge initialised but the game never sent game_ready, so the platform waits forever";
+      }
+      // A qa_tool build that never initialises is usually the handshake not
+      // landing, which is a harness fault rather than the build's — say so.
+      const handshakes = await cdp
+        .send(
+          "Runtime.evaluate",
+          { expression: "String(window.__gatePlatform ? window.__gatePlatform.handshakes : 0)", returnByValue: true },
+          sessionId,
+        )
+        .then((value) => (value?.result as Json | undefined)?.value)
+        .catch(() => null);
+      if (handshakes === "0") result.reason += " (the fake platform never received Bridge's initialize handshake)";
+      result.revenue = {
+        ok: false,
+        reason: "no ad can be shown until the game is ready",
+        interstitial: [],
+        rewarded: [],
+        requested: [],
+      };
+      return result;
     }
 
+    result.revenue = await exerciseAds(cdp, sessionId, probe, result);
+    result.ok = result.revenue.ok;
     return result;
   } catch (error) {
     result.reason = (error as Error).message;
