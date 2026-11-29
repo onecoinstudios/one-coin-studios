@@ -20,6 +20,7 @@
     "stage:builds": "bun scripts/stage-builds.ts",
     "test:approval": "bun scripts/test-approval-gate.ts",
     "test:gate-cache": "bun scripts/test-gate-cache.ts",
+    "test:bootstrap": "bun scripts/test-bootstrap-window.ts",
     "check:size": "bun scripts/check-size.ts",
     "check:all": "bun scripts/check-all.ts"
   },
