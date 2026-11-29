@@ -29,9 +29,11 @@
  * happens in a temp directory that is deleted on the way out. The release runs
  * with --no-runtime, so no browser is needed and the fixture stays fast.
  */
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+
+import { readLedger, type Ledger } from "./lib/build-ledger.ts";
 
 /** A slug that is in the real slate, so check:builds also checks the page pin. */
 const SLUG = "lucky-nines";
@@ -108,8 +110,14 @@ function writeBuild(dir: string, title: string): void {
   writeFileSync(join(dir, "playgama-bridge-config.json"), FIXTURE_CONFIG);
 }
 
-function ledger(): { games: Array<{ active: string; releases: Array<{ version: string; approval: unknown }> }> } {
-  return JSON.parse(readFileSync(join(tmp, "releases.json"), "utf8"));
+/**
+ * The fixture's ledger, read through the same reader the real scripts use. A
+ * hand-written shape here was the one place the schema could drift, and it had:
+ * the type was missing `slug`, which nothing noticed until scripts/ came under
+ * tsc. Reading it through `readLedger` keeps the fixture honest by construction.
+ */
+function ledger(): Ledger {
+  return readLedger(tmp);
 }
 
 /** Which versions of a game the deploy artifact carries right now. */
@@ -306,7 +314,7 @@ try {
   report(
     "both versions stay approved on record through the rollback",
     bothApproved.length === 2 &&
-      bothApproved.some((release) => (release.approval as { reference?: string } | null)?.reference === REFERENCE_2),
+      bothApproved.some((release) => release.approval?.reference === REFERENCE_2),
     `ledger: ${JSON.stringify(ledger().games[0])}`,
   );
 

@@ -12,7 +12,8 @@
     "noEmit": true,
     "isolatedModules": true,
     "verbatimModuleSyntax": true,
-    "types": ["vite/client"]
+    "allowImportingTsExtensions": true,
+    "types": ["vite/client", "bun"]
   },
-  "include": ["src"]
+  "include": ["src", "scripts"]
 }
