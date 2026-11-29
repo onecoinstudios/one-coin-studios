@@ -1,20 +1,28 @@
 #!/usr/bin/env bun
 /**
- * check:builds — prove the play page serves the build that is on record.
+ * check:builds — prove the play page serves the build that is on record and
+ * that Playgama has approved it.
  *
  *   bun run check:builds
+ *   bun scripts/check-builds.ts --dist dist   # also check the deploy artifact
  *
  * Every release in releases.json names an immutable folder and the digest of
  * its contents. This recomputes that digest from the files actually in the
  * repo, so a build edited after release, a half-finished rollback, or a page
  * pointing at a version nobody released all fail here instead of in front of a
- * player. When the submission archive is still on disk its bytes and contents
- * are checked too; the archive is not committed, so its absence is a note, not
- * a failure — the recorded hashes stay the proof of what was uploaded.
+ * player.
+ *
+ * Approval is enforced twice over: the active release must carry a Playgama
+ * approval, and with --dist, dist/builds must contain the approved builds and
+ * none of the staged ones — the artifact Pages uploads is the real boundary.
+ *
+ * When the submission archive is still on disk its bytes and contents are
+ * checked too; the archive is not committed, so its absence is a note, not a
+ * failure — the recorded hashes stay the proof of what was uploaded.
  *
  * Exits 0 when every pinned build matches the ledger, 1 when one does not.
  */
-import { existsSync, statSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import { GAMES } from "../src/games.ts";
@@ -23,10 +31,12 @@ import {
   fileSha256,
   folderDigest,
   gameReleases,
+  isApproved,
   readLedger,
   releaseAbsPath,
   releaseDir,
   servedPath,
+  type Ledger,
   type Release,
 } from "./lib/build-ledger.ts";
 
@@ -102,10 +112,93 @@ function checkRelease(repoRoot: string, slug: string, release: Release): Problem
   return problems;
 }
 
-function main(): number {
-  const repoRoot = resolve(process.cwd());
+/** Which slug/version folders the deploy artifact actually carries. */
+function distBuilds(distRoot: string): Map<string, string[]> {
+  const found = new Map<string, string[]>();
+  const buildsRoot = join(distRoot, "builds");
+  if (!existsSync(buildsRoot) || !statSync(buildsRoot).isDirectory()) return found;
 
-  let ledger;
+  for (const slugEntry of readdirSync(buildsRoot, { withFileTypes: true })) {
+    if (!slugEntry.isDirectory()) continue;
+    const versions: string[] = [];
+    for (const versionEntry of readdirSync(join(buildsRoot, slugEntry.name), { withFileTypes: true })) {
+      if (versionEntry.isDirectory()) versions.push(versionEntry.name);
+    }
+    found.set(slugEntry.name, versions);
+  }
+  return found;
+}
+
+/**
+ * The artifact, not the repo, is what players download. An unapproved build in
+ * dist/ is the whole failure this gate exists to prevent, so it is checked
+ * against the ledger in both directions: approved present, staged absent.
+ */
+function checkDist(repoRoot: string, distRoot: string, ledger: Ledger): Problem[] {
+  const problems: Problem[] = [];
+  const deployed = distBuilds(resolve(repoRoot, distRoot));
+  const recorded = new Set<string>();
+
+  for (const game of ledger.games) {
+    for (const release of game.releases) {
+      const key = `${game.slug}/${release.version}`;
+      recorded.add(key);
+      const present = deployed.get(game.slug)?.includes(release.version) ?? false;
+
+      if (release.approval && !present) {
+        problems.push({
+          where: `dist/builds/${key}`,
+          detail: "approved build is missing from the deploy — the page would load a 404",
+        });
+      }
+      if (!release.approval && present) {
+        problems.push({
+          where: `dist/builds/${key}`,
+          detail: `staged build was deployed before Playgama approved it (${release.version})`,
+        });
+      }
+    }
+  }
+
+  for (const [slug, versions] of deployed) {
+    for (const version of versions) {
+      if (!recorded.has(`${slug}/${version}`)) {
+        problems.push({
+          where: `dist/builds/${slug}/${version}`,
+          detail: "not in the release ledger — nothing proves where this build came from",
+        });
+      }
+    }
+  }
+
+  const counts = [...deployed.values()].reduce((sum, versions) => sum + versions.length, 0);
+  console.log(bold(`\nThe deploy artifact`) + dim(`  ${distRoot} — ${counts} build${counts === 1 ? "" : "s"}`));
+  return problems;
+}
+
+function main(): number {
+  const argv = process.argv.slice(2);
+  const repoRoot = resolve(process.cwd());
+  let distRoot: string | null = null;
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === "--dist") {
+      distRoot = argv[i + 1] ?? null;
+      i += 1;
+      if (!distRoot) {
+        console.error(red("--dist needs a directory, e.g. --dist dist"));
+        return 2;
+      }
+    } else if (arg.startsWith("--dist=")) {
+      distRoot = arg.slice("--dist=".length);
+    } else if (arg.startsWith("-")) {
+      console.error(red(`Unknown option ${arg}`));
+      return 2;
+    }
+  }
+
+  let ledger: Ledger;
   try {
     ledger = readLedger(repoRoot);
   } catch (error) {
@@ -123,18 +216,30 @@ function main(): number {
   const failures: string[] = [];
 
   for (const game of ledger.games) {
-    console.log(bold(`\n▸ ${game.slug}`) + dim(`  active ${game.active || "none"}`));
-
     const active = game.releases.find((release) => release.version === game.active);
-    if (!active) {
-      failures.push(`${game.slug} (no active release)`);
-      console.log(`${red("FAIL")}  active points at ${game.active || "nothing"}, which is not a recorded release`);
+    const activeLabel = !game.active
+      ? "nothing published"
+      : active
+        ? `${game.active}${isApproved(active) ? "" : " (STAGED, not approved)"}`
+        : `${game.active} (missing)`;
+
+    console.log(bold(`\n▸ ${game.slug}`) + dim(`  active ${activeLabel}`));
+
+    if (game.active && !active) {
+      failures.push(`${game.slug} (active release missing)`);
+      console.log(`${red("FAIL")}  active points at ${game.active}, which is not a recorded release`);
+    } else if (game.active && !isApproved(active)) {
+      failures.push(`${game.slug} (active release is not approved)`);
+      console.log(
+        `${red("FAIL")}  ${game.active} is serving without a Playgama approval — unapproved builds earn nothing`,
+      );
     }
 
     for (const release of game.releases) {
       const problems = checkRelease(repoRoot, game.slug, release);
+      const state = release.approval ? "approved" : "staged";
       const isActive = release.version === game.active;
-      const label = `${release.version}${isActive ? " (active)" : ""}`;
+      const label = `${release.version} ${dim(`[${state}]`)}${isActive ? " (active)" : ""}`;
       const mark = problems.length === 0 ? green("PASS") : red("FAIL");
 
       console.log(
@@ -159,13 +264,34 @@ function main(): number {
       continue;
     }
 
-    const expected = servedPath(game.slug, recorded.active);
+    const active = recorded.releases.find((release) => release.version === recorded.active);
+    const expected = game.buildUrl ? servedPath(game.slug, recorded.active) : "";
+
     if (game.buildUrl !== expected) {
-      failures.push(`${game.slug} (page is not pinned)`);
-      console.log(`${red("FAIL")}  ${game.slug}: page loads "${game.buildUrl}", ledger says "${expected}"`);
+      failures.push(`${game.slug} (page is not pinned to an approved release)`);
+      console.log(`${red("FAIL")}  ${game.slug}: page loads "${game.buildUrl}", ledger allows "${expected || "nothing"}"`);
       continue;
     }
-    console.log(`  ${green("PASS")}  ${green(game.slug)} → ${expected} ${dim(`[${game.buildVersion}]`)}`);
+
+    if (!expected) {
+      console.log(`  ${green("PASS")}  ${green(game.slug)} ${dim("shows the empty state — nothing approved yet")}`);
+    } else if (!active) {
+      failures.push(`${game.slug} (page pinned to a missing release)`);
+      console.log(`${red("FAIL")}  ${game.slug}: page loads ${expected}, which is not in the ledger`);
+    } else {
+      console.log(`  ${green("PASS")}  ${green(game.slug)} → ${expected} ${dim(`[approved ${active.approval?.date}]`)}`);
+    }
+  }
+
+  if (distRoot) {
+    const problems = checkDist(repoRoot, distRoot, ledger);
+    for (const problem of problems) {
+      console.log(`      ${yellow(problem.where)}  ${problem.detail}`);
+    }
+    if (problems.length > 0) {
+      console.log(`${red("FAIL")}  the deploy artifact does not match the approvals`);
+      failures.push("dist (approval mismatch)");
+    }
   }
 
   const total = ledger.games.reduce((sum, game) => sum + game.releases.length, 0);
@@ -175,14 +301,20 @@ function main(): number {
     console.log(
       dim(
         "\nA released build is immutable: fix the source and cut a new version, or roll back with" +
-          "\n--pin <version>. Editing a released folder in place breaks the proof.\n",
+          "\n--pin <version>. Only a release with a recorded Playgama approval can be served.\n",
       ),
     );
     return 1;
   }
 
+  const approved = ledger.games.reduce(
+    (sum, game) => sum + game.releases.filter((release) => release.approval).length,
+    0,
+  );
   console.log(
-    `\n${green(bold("Every pinned build matches the record"))} ${dim(`— ${total} release${total === 1 ? "" : "s"} verified`)}\n`,
+    `\n${green(bold("Every pinned build matches the record"))} ${dim(
+      `— ${total} release${total === 1 ? "" : "s"}, ${approved} approved`,
+    )}\n`,
   );
   return 0;
 }

@@ -1,5 +1,5 @@
 import "./styles.css";
-import { CLID, GAMES } from "./games";
+import { CLID, GAMES, stagedBuild } from "./games";
 
 const AD_SDK = "https://playgama.com/ads/common.v0.2.js";
 const WRAP_HOST = "https://playgama.com/platform-sdk/wrap-host.v1.js";
@@ -25,20 +25,33 @@ if (game && titleEl) {
   titleEl.textContent = game.title;
   document.title = `${game.title} — One-Coin Studios`;
   document.documentElement.dataset.game = game.slug;
-  if (game.buildVersion) document.documentElement.dataset.build = game.buildVersion;
 }
 
 if (!game) {
   // No game in the URL: send people to the slate rather than an empty stage.
   if (metaEl) metaEl.textContent = "Pick a game from the studio page.";
   location.replace("../#games");
-} else if (!game.buildUrl) {
-  empty?.removeAttribute("hidden");
-} else if (stage) {
-  mountGame(game.buildUrl, game.slug, game.buildVersion);
+} else {
+  // GAMES only carries an approved release. The dev server may also serve the
+  // newest staged one, so the wrapper lane can be worked on before Playgama
+  // reviews anything; `import.meta.env.DEV` is false in what ships, and dist/
+  // only ever contains approved builds.
+  const staged = import.meta.env.DEV ? stagedBuild(game.slug) : null;
+  const pin = game.buildUrl
+    ? { version: game.buildVersion, url: game.buildUrl, staged: false }
+    : staged
+      ? { ...staged, staged: true }
+      : null;
+
+  if (!pin) {
+    empty?.removeAttribute("hidden");
+  } else if (stage) {
+    if (pin.version) document.documentElement.dataset.build = pin.version;
+    mountGame(pin.url, game.slug, pin.version, pin.staged);
+  }
 }
 
-function mountGame(buildUrl: string, gameId: string, version: string): void {
+function mountGame(buildUrl: string, gameId: string, version: string, isStaged: boolean): void {
   // The ledger's path is relative to the site root, so prefix the build base:
   // "/" on a custom domain, "/repo/" on a GitHub Pages project site. Absolute,
   // so the frame's origin (and the ad host's allowed origin) is unambiguous.
@@ -52,12 +65,19 @@ function mountGame(buildUrl: string, gameId: string, version: string): void {
     ? `${pinned}${pinned.includes("?") ? "&" : "?"}platform_id=standalone`
     : pinned;
 
+  if (isStaged) {
+    console.info(
+      `[dev] serving staged build ${gameId} ${version}: not approved by Playgama, and never deployed.`,
+    );
+  }
+
   const frame = document.createElement("iframe");
   frame.id = "game-iframe";
   frame.className = "game-frame";
   frame.src = src;
   frame.title = `${gameId} — build ${version || "unversioned"}`;
   frame.dataset.build = version;
+  frame.dataset.staged = isStaged ? "true" : "false";
   frame.allow =
     "fullscreen; autoplay; gamepad; gyroscope; accelerometer; clipboard-read; clipboard-write; encrypted-media; picture-in-picture; screen-wake-lock; pointer-lock";
   stage?.appendChild(frame);

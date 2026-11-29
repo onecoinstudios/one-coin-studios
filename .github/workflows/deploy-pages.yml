@@ -123,6 +123,12 @@ jobs:
           # Without this, Pages runs Jekyll over the output and drops some files.
           touch dist/.nojekyll
 
+      # dist/ is exactly what Pages uploads, so it is where the approval gate is
+      # enforced: every approved build must be present and every staged one must
+      # be absent. A game that has not been approved cannot reach a player.
+      - name: Verify the deploy carries only approved games
+        run: bun scripts/check-builds.ts --dist dist
+
       # dist/ is what a player downloads, game builds included: a careless commit
       # to public/ shows up as page weight, so it fails the build here instead.
       - name: Check deploy size budget

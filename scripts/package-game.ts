@@ -6,7 +6,8 @@
  *   bun run package:game games/test-build
  *   bun run package:game games/market-day --out builds/market-day-1.0.0.zip
  *   bun run package:game games/test-build --check         # validate, no zip
- *   bun run package:game games/test-build --release 1.0.0 # publish at a pinned path
+ *   bun run package:game games/test-build --release 1.0.0 # stage at a pinned path
+ *   bun run package:game games/test-build --approve 1.0.0 --reference 42 # go live
  *   bun run package:game games/test-build --pin 0.9.0     # roll the page back
  *   bun run package:game public --all                     # validate every served build
  *
@@ -20,6 +21,12 @@
  * releases.json. That folder is never written again: a new build is a new
  * version, and `--pin` moves the play page to an older one without touching a
  * single file on disk.
+ *
+ * A release is staged, not published. Advertising is paid on builds Playgama
+ * has approved, so an unapproved build earns nothing and must not be on the
+ * site: `--approve` records the approval against that exact digest and points
+ * the play page at it, and `stage-builds` keeps every staged build out of
+ * dist/, so it is never uploaded at all.
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
@@ -114,20 +121,24 @@ function usage(): void {
       bold("Usage"),
       "  bun run package:game <game-folder> [--out <archive.zip>] [--check]",
       "  bun run package:game <game-folder> --release <version>",
+      "  bun run package:game <game-folder> --approve <version> [--reference <record>]",
       "  bun run package:game <game-folder> --pin <version>",
       "  bun run package:game <root> --all",
       "",
       "  --out       where to write the archive (default: builds/<folder>.zip)",
       "  --check     static checks only: no archive, no browser",
-      "  --release   validate and gate, then publish the build at the immutable",
-      "              path public/builds/<slug>/<version>/ and record its digest",
-      "  --pin       point the play page at a recorded release (rollback); changes",
-      "              the ledger pointer and nothing else",
+      "  --release   validate and gate, then stage the build at the immutable",
+      "              path public/builds/<slug>/<version>/ and record its digest.",
+      "              A staged build is verified but never deployed",
+      "  --approve   record Playgama's approval of a staged release and publish it",
+      "  --reference what that approval is recorded as: console id, review email, anything",
+      "  --pin       move the play page to another approved release (rollback)",
       "  --all       find every build folder under <root> and validate each, no archive",
       "  --no-runtime  skip the headless browser gate (static checks only)",
       "",
       "A released version is immutable: the folder and the submitted archive keep",
       "the same content digest, checked by `bun run check:builds` on every push.",
+      "Only an approved release is deployed or served; staged builds stay offline.",
       "",
       "A packaged archive is also unpacked, served and loaded in headless Chrome:",
       "Bridge must initialise and the game must send game_ready, or no archive is",
@@ -514,9 +525,67 @@ function parseVersion(value: string | undefined, flag: string): string | null {
 }
 
 /**
+ * Record Playgama's approval and publish it. Approval is the deploy: ads are
+ * only paid on approved builds, so this is the one step that lets a game earn.
+ */
+function approveGame(repoRoot: string, slug: string, version: string, reference: string): number {
+  let ledger;
+  try {
+    ledger = readLedger(repoRoot);
+  } catch (error) {
+    console.error(red(`\nCould not read the release ledger: ${(error as Error).message}\n`));
+    return 2;
+  }
+
+  const releases = gameReleases(ledger, slug);
+  const release = findRelease(ledger, slug, version);
+  if (!releases || !release) {
+    const known = releases?.releases.map((entry) => entry.version).join(", ") || "none";
+    console.error(red(`\n${slug} has no release ${version}. Recorded: ${known}\n`));
+    return 1;
+  }
+
+  const dir = join(repoRoot, releaseDir(slug, version));
+  if (!existsSync(dir)) {
+    console.error(red(`\n${releaseDir(slug, version)} is missing — the approved build has to be the one on record.\n`));
+    return 1;
+  }
+
+  // An approval names one exact build, so the copy on disk must still be it.
+  const served = folderDigest(dir);
+  if (served.digest !== release.digest) {
+    console.error(red(`\n${releaseDir(slug, version)} no longer matches release ${version}.`));
+    console.error(dim(`recorded ${release.digest}`));
+    console.error(dim(`on disk  ${served.digest}`));
+    console.error(dim("Restore the released files, or cut a new version and get that approved.\n"));
+    return 1;
+  }
+
+  const date = new Date().toISOString().slice(0, 10);
+  const recorded = reference || release.approval?.reference || "";
+  release.approval = { date: release.approval?.date ?? date, reference: recorded };
+
+  const previous = releases.active;
+  releases.active = version;
+  writeLedger(repoRoot, ledger);
+
+  console.log(
+    `\n${green(bold("Approved"))} ${slug} ${version} ${dim(`— ${recorded || "no reference recorded"}`)}`,
+  );
+  console.log(`${dim("the page now loads")}  ${servedPath(slug, version)}`);
+  if (previous && previous !== version) {
+    console.log(`${dim("was serving")}         ${servedPath(slug, previous)}`);
+  }
+  if (!recorded) console.log(dim("\nNo --reference given: the approval is recorded by date only."));
+  console.log(dim(`\nCheck the deploy with: bun scripts/check-builds.ts --dist dist\n`));
+  return 0;
+}
+
+/**
  * Roll back (or forward) by moving one pointer. The released folders are never
- * touched, so a rollback cannot half-apply: the page either names a version
- * that exists in the ledger or it names none.
+ * touched, so a rollback cannot half-apply: the page either names an approved
+ * version or it names none. Approval and publication are separate on purpose:
+ * `--approve` is the decision, `--pin` is the switch.
  */
 function pinGame(repoRoot: string, slug: string, version: string): number {
   let ledger;
@@ -548,6 +617,14 @@ function pinGame(repoRoot: string, slug: string, version: string): number {
     console.error(dim(`recorded ${release.digest}`));
     console.error(dim(`on disk  ${served.digest}`));
     console.error(dim("A released build is immutable: restore it, or cut a new version.\n"));
+    return 1;
+  }
+
+  if (!release.approval) {
+    console.error(red(`\n${slug} ${version} is staged: Playgama has not approved it, so it cannot be served.`));
+    console.error(
+      dim(`Approve it first: bun run package:game games/${slug} --approve ${version} --reference <record>\n`),
+    );
     return 1;
   }
 
@@ -647,27 +724,34 @@ async function releaseGame(
     archiveSha256: fileSha256(archiveAbs),
     files: served.files,
     bytes: served.bytes,
+    approval: null,
   };
 
   let game = gameReleases(ledger, slug);
   if (!game) {
-    game = { slug, active: version, releases: [] };
+    game = { slug, active: "", releases: [] };
     ledger.games.push(game);
   }
   game.releases.push(release);
-  const previous = game.active;
-  game.active = version;
   writeLedger(repoRoot, ledger);
 
-  console.log(`\n${green(bold("Released"))} ${slug} ${version}`);
-  console.log(`${dim("the page now loads")}  ${servedPath(slug, version)}`);
-  console.log(`${dim("content digest")}     ${release.digest}`);
-  console.log(`${dim("submitted as")}       ${release.archive}`);
-  console.log(`${dim("archive sha256")}     ${release.archiveSha256}`);
-  console.log(dim(`\nUpload that archive, then run: bun run check:builds\n`));
-  if (previous !== version) {
-    console.log(dim(`Roll back with: bun run package:game games/${slug} --pin ${previous}\n`));
-  }
+  const live = game.active ? game.releases.find((entry) => entry.version === game.active) : undefined;
+
+  console.log(`\n${green(bold("Staged"))} ${slug} ${version} ${dim("— not deployed until Playgama approves it")}`);
+  console.log(`${dim("content digest")}   ${release.digest}`);
+  console.log(`${dim("submitted as")}     ${release.archive}`);
+  console.log(`${dim("archive sha256")}   ${release.archiveSha256}`);
+  console.log(
+    dim(
+      live
+        ? `\nThe site still serves ${servedPath(slug, live.version)}\n`
+        : "\nNothing of this game is on the site yet.\n",
+    ),
+  );
+  console.log(
+    dim("Upload that archive, and once Playgama approves this build:\n") +
+      `  bun run package:game games/${slug} --approve ${version} --reference <record>\n`,
+  );
   return 0;
 }
 
@@ -753,6 +837,8 @@ async function main(): Promise<number> {
   let noRuntime = false;
   let releaseVersion: string | null = null;
   let pinVersion: string | null = null;
+  let approveVersion: string | null = null;
+  let approvalRef = "";
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -781,6 +867,17 @@ async function main(): Promise<number> {
       const parsed = parseVersion(value, "--pin");
       if (!parsed) return 2;
       pinVersion = parsed;
+    } else if (arg === "--approve" || arg.startsWith("--approve=")) {
+      const value = arg === "--approve" ? argv[(i += 1)] : arg.slice("--approve=".length);
+      const parsed = parseVersion(value, "--approve");
+      if (!parsed) return 2;
+      approveVersion = parsed;
+    } else if (arg === "--reference" || arg.startsWith("--reference=")) {
+      approvalRef = (arg === "--reference" ? argv[(i += 1)] : arg.slice("--reference=".length)) ?? "";
+      if (!approvalRef) {
+        console.error(red("--reference needs the approval record, e.g. the Playgama console id"));
+        return 2;
+      }
     } else if (arg.startsWith("-")) {
       console.error(red(`Unknown option ${arg}`));
       usage();
@@ -802,19 +899,27 @@ async function main(): Promise<number> {
     return 2;
   }
 
-  if (releaseVersion && pinVersion) {
-    console.error(red("Pick one: --release publishes a build, --pin moves the ledger pointer."));
+  const modes = [releaseVersion, approveVersion, pinVersion].filter(Boolean).length;
+  if (modes > 1) {
+    console.error(red("Pick one: --release stages a build, --approve publishes an approved one, --pin moves the page."));
+    return 2;
+  }
+  if (approvalRef && !approveVersion) {
+    console.error(red("--reference belongs with --approve."));
     return 2;
   }
   if (releaseVersion && (allMode || outPath || checkOnly)) {
     console.error(red("--release validates, gates and archives on its own. Drop --all, --out and --check."));
     return 2;
   }
-  if (pinVersion && (allMode || outPath || checkOnly || noRuntime)) {
-    console.error(red("--pin only moves the ledger pointer. Drop the other options."));
+  if ((pinVersion || approveVersion) && (allMode || outPath || checkOnly || noRuntime)) {
+    console.error(red("--pin and --approve only touch the ledger. Drop the other options."));
     return 2;
   }
 
+  if (approveVersion) {
+    return approveGame(resolve("."), basename(root), approveVersion, approvalRef);
+  }
   if (pinVersion) {
     return pinGame(resolve("."), basename(root), pinVersion);
   }

@@ -1,6 +1,6 @@
 /**
  * build-ledger — the record that ties a submission archive to the build a
- * player is served.
+ * player is served, and the Playgama approval that allows it to be served.
  *
  * Two copies of every game exist: the archive uploaded to Playgama for review,
  * and the folder under public/builds/<slug>/<version>/ that the play page
@@ -19,6 +19,10 @@
  *
  * The archive's own bytes are hashed separately (`archiveSha256`): that is the
  * file you upload, and its hash proves the upload is the one on record.
+ *
+ * `approval` is the revenue gate. Advertising is paid on approved builds, and
+ * an unapproved build must not be on the site at all, so a release without an
+ * approval record is staged: kept, verified, and pruned out of dist/.
  */
 import { createHash } from "node:crypto";
 import {
@@ -43,6 +47,14 @@ export const BUILDS_DIR = "public/builds";
 /** Build junk that must never reach a release (packaging skips the same names). */
 const IGNORED = new Set([".DS_Store", ".git", "node_modules"]);
 
+/** Playgama's decision on a build. Absent means staged: not deployable. */
+export type Approval = {
+  /** Day the build was approved, YYYY-MM-DD. */
+  date: string;
+  /** Where that approval is recorded: console game id, review email, anything checkable. */
+  reference: string;
+};
+
 export type Release = {
   /** Immutable path segment. Once published, this version never changes. */
   version: string;
@@ -56,11 +68,17 @@ export type Release = {
   archiveSha256: string;
   files: number;
   bytes: number;
+  /** null until Playgama approves this exact build. */
+  approval: Approval | null;
 };
 
 export type GameReleases = {
   slug: string;
-  /** The release the play page loads. Change this line and only this line to roll back. */
+  /**
+   * The approved release the play page loads. Empty means nothing is published:
+   * every release is still waiting for approval. Change this line and only this
+   * line to roll back.
+   */
   active: string;
   releases: Release[];
 };
@@ -93,6 +111,29 @@ export function gameReleases(ledger: Ledger, slug: string): GameReleases | undef
 
 export function findRelease(ledger: Ledger, slug: string, version: string): Release | undefined {
   return gameReleases(ledger, slug)?.releases.find((release) => release.version === version);
+}
+
+export function isApproved(release: Release | undefined): boolean {
+  return Boolean(release?.approval);
+}
+
+/** The release the play page may serve: `active`, only if Playgama approved it. */
+export function approvedActive(ledger: Ledger, slug: string): Release | undefined {
+  const game = gameReleases(ledger, slug);
+  if (!game || !game.active) return undefined;
+  const release = game.releases.find((entry) => entry.version === game.active);
+  return isApproved(release) ? release : undefined;
+}
+
+/** Every release of every game that carries a Playgama approval. */
+export function approvedKeys(ledger: Ledger): Set<string> {
+  const keys = new Set<string>();
+  for (const game of ledger.games) {
+    for (const release of game.releases) {
+      if (release.approval) keys.add(`${game.slug}/${release.version}`);
+    }
+  }
+  return keys;
 }
 
 /* --------------------------------- paths ------------------------------- */
