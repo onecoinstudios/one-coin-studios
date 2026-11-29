@@ -94,9 +94,35 @@ function cardsIn(html: string): Card[] {
   return cards;
 }
 
+function usage(): void {
+  console.log(
+    [
+      bold("Usage"),
+      "  bun run check:cards",
+      "  bun scripts/check-cards.ts <page.html>",
+      "",
+      "  Reads the game cards on the studio page back against the slate in",
+      "  src/games.ts: every ?game= link must name a game on the slate, a card",
+      "  whose build is playable must carry status-live and a label that says so,",
+      "  and a game without one must not be marked live.",
+      "",
+      "  Defaults to index.html — the source page, before Vite copies it to dist/.",
+      "",
+      "Exits 0 when the cards agree with the slate, 1 when one does not, 2 when",
+      "there is no page to read.",
+    ].join("\n"),
+  );
+}
+
 function main(): number {
+  const argv = process.argv.slice(2);
+  if (argv.includes("--help") || argv.includes("-h")) {
+    usage();
+    return 0;
+  }
+
   const positional: string[] = [];
-  for (const arg of process.argv.slice(2)) {
+  for (const arg of argv) {
     if (arg.startsWith("-")) {
       console.error(red(`Unknown option ${arg}`));
       return 2;

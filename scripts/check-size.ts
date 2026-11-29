@@ -10,6 +10,8 @@
  * contains public/ (game builds, brand images) plus the pages themselves, so a
  * careless commit to public/ shows up here. Game builds are the intended bulk;
  * raise the budget deliberately when a real title needs it, not to silence this.
+ *
+ * Exits 0 when the artifact fits the budget, 1 when it is over, 2 on bad usage.
  */
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -55,8 +57,31 @@ function groupTotals(entries: Entry[]): Array<{ name: string; size: number }> {
     .sort((a, b) => b.size - a.size);
 }
 
+function usage(): void {
+  console.log(
+    [
+      bold("Usage"),
+      "  bun run check:size",
+      "  bun scripts/check-size.ts <dir> --budget <mb>",
+      "",
+      "  Measures the artifact players download — public/ plus the pages — against",
+      "  a size budget, and shows where the weight came from so the cutoff is not",
+      "  a surprise.",
+      "",
+      "  --budget   budget in MB (default 25, or SIZE_BUDGET_MB)",
+      "",
+      "Exits 0 when the artifact fits, 1 when it is over budget, 2 on bad usage.",
+    ].join("\n"),
+  );
+}
+
 function main(): number {
   const argv = process.argv.slice(2);
+  if (argv.includes("--help") || argv.includes("-h")) {
+    usage();
+    return 0;
+  }
+
   const positional: string[] = [];
   let budgetMb = Number(process.env.SIZE_BUDGET_MB ?? DEFAULT_BUDGET_MB);
 
