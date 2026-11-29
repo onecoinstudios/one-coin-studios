@@ -12,6 +12,9 @@
  *
  *   bun scripts/stage-builds.ts            # prune dist/
  *   bun scripts/stage-builds.ts out        # prune another output folder
+ *
+ * Exits 0 when the artifact is staged, 1 when there is nothing to prune,
+ * 2 on bad usage.
  */
 import { existsSync, readdirSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -20,13 +23,48 @@ import { approvedKeys, readLedger } from "./lib/build-ledger.ts";
 
 const useColor = Boolean(process.stdout.isTTY) && !process.env.NO_COLOR;
 const paint = (code: string) => (text: string) => (useColor ? `\u001b[${code}m${text}\u001b[0m` : text);
+const red = paint("31");
 const green = paint("32");
 const yellow = paint("33");
 const dim = paint("2");
 const bold = paint("1");
 
+function usage(): void {
+  console.log(
+    [
+      bold("Usage"),
+      "  bun run stage:builds [output-folder]",
+      "",
+      "  Prunes <output-folder>/builds (default: dist) down to the releases that",
+      "  carry a Playgama approval, so an unreviewed build is never uploaded. The",
+      "  folders under public/builds/ are untouched: this edits the artifact only,",
+      "  and approving a build later just flips a record in releases.json.",
+      "",
+      "  Run after `vite build`, which copies all of public/ into the output.",
+      "",
+      "Exits 0 when the artifact is staged, 1 when the output folder does not",
+      "exist, 2 on bad usage.",
+    ].join("\n"),
+  );
+}
+
 function main(): number {
-  const dist = resolve(process.argv[2] ?? "dist");
+  const argv = process.argv.slice(2);
+  if (argv.includes("--help") || argv.includes("-h")) {
+    usage();
+    return 0;
+  }
+
+  const positional: string[] = [];
+  for (const arg of argv) {
+    if (arg.startsWith("-")) {
+      console.error(red(`Unknown option ${arg}`));
+      return 2;
+    }
+    positional.push(arg);
+  }
+
+  const dist = resolve(positional[0] ?? "dist");
   if (!existsSync(dist)) {
     console.error(`${yellow("Nothing to stage")} ${dim(`— ${dist} does not exist. Run the build first.`)}`);
     return 1;

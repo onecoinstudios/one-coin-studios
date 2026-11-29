@@ -20,7 +20,8 @@
  * checked too; the archive is not committed, so its absence is a note, not a
  * failure — the recorded hashes stay the proof of what was uploaded.
  *
- * Exits 0 when every pinned build matches the ledger, 1 when one does not.
+ * Exits 0 when every pinned build matches the ledger, 1 when one does not,
+ * 2 on bad usage.
  */
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -176,8 +177,37 @@ function checkDist(repoRoot: string, distRoot: string, ledger: Ledger): Problem[
   return problems;
 }
 
+function usage(): void {
+  console.log(
+    [
+      bold("Usage"),
+      "  bun run check:builds",
+      "  bun scripts/check-builds.ts --dist <dir>",
+      "",
+      "  Recomputes every released build's digest from the files in the repo, so",
+      "  an edited release, a half-finished rollback or a page pinned to a version",
+      "  nobody released fails here instead of in front of a player. The active",
+      "  release must also carry a Playgama approval.",
+      "",
+      "  --dist   also check a built output folder, e.g. --dist dist: the artifact",
+      "           must carry the approved builds and none of the staged ones",
+      "",
+      "A submission archive still on disk is checked too; it is not committed, so",
+      "its absence is a note, and the recorded hashes stay the proof.",
+      "",
+      "Exits 0 when every pinned build matches the ledger, 1 when one does not,",
+      "2 on bad usage.",
+    ].join("\n"),
+  );
+}
+
 function main(): number {
   const argv = process.argv.slice(2);
+  if (argv.includes("--help") || argv.includes("-h")) {
+    usage();
+    return 0;
+  }
+
   const repoRoot = resolve(process.cwd());
   let distRoot: string | null = null;
 
