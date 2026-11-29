@@ -1,0 +1,121 @@
+# One-Coin Studios
+
+A static studio site, published to GitHub Pages from `dist/`. The games are
+Playgama exports served from `public/builds/<slug>/<version>/`; nothing else is
+a backend, and no build reaches a player until Playgama has approved it.
+
+```
+bun install
+bun run dev          # vite dev server, serves staged builds too
+bun run check:all     # the 8 checks CI runs, in CI's order
+bun run build        # tsc + vite + prune dist/ to approved builds
+```
+
+Needs Bun and Chrome/Chromium for the runtime gate (`CHROME_PATH` to point at a
+specific one).
+
+## Adding a game
+
+1. Unzip the Playgama export into `games/<slug>/`: `index.html` at the folder
+   root, `playgama-bridge-config.json` beside it, no external URLs and no
+   browser storage in the game's own files.
+2. Add `{ slug, title }` to `SLATE` in `src/games.ts`.
+3. Add a card to `index.html`: `<article class="game">` with a
+   `play/?game=<slug>` link and a `<p class="status">` badge. Until a release is
+   approved the badge must not carry `status-live`; once one is, it must carry
+   `status-live` and wording like "Play now" — `check:cards` fails both ways.
+4. `bun run check:cards`.
+
+## Release: stage it, don't deploy it
+
+```
+bun run package:game games/<slug> --release 1.0.0
+```
+
+This runs the static checks, then loads the build in headless Chrome (Bridge
+must initialise and the game must send `game_ready`), copies it to the
+immutable `public/builds/<slug>/1.0.0/`, and records its content digest and
+archive hash in `releases.json`. The archive to submit is written to
+`builds/<slug>-1.0.0.zip` (gitignored). A released folder is never edited — a
+fix is `1.0.1`. Commit `public/builds/` and `releases.json`.
+
+The build is staged, not live: `dist/` and the play page leave unapproved
+releases out.
+
+## Submit to Playgama
+
+Upload `builds/<slug>-1.0.0.zip` to your Playgama channel and put it through
+review. The site does not change while that happens.
+
+## Approve
+
+```
+bun run package:game games/<slug> --approve 1.0.0 --reference <console id or review email>
+```
+
+Records the approval against that version and points `active` at it. Then make
+the card claim it (`status-live`, e.g. "Play now") and push — the deploy carries
+only approved builds, and the play page loads the pinned one.
+
+## Roll back
+
+```
+bun run package:game games/<slug> --pin 0.9.0
+```
+
+`--pin` moves the page to an earlier approved release and refuses a staged one.
+`dist/` carries every approved version, so a rollback ships no new game bytes.
+
+## First deploy: domain, then a dated window
+
+The seller line in `ads.txt` only exists after the ad console verifies the
+domain, and it verifies the domain by loading the live site — so the order is
+fixed, and `check:monetization` enforces it:
+
+1. **Domain.** Commit `CNAME` with the bare hostname (or set the
+   `CUSTOM_DOMAIN` repo variable). This is never deferred: nothing can be
+   verified on an address that does not exist.
+2. **Window.** Commit `monetization-bootstrap.json`:
+
+   ```json
+   { "deadline": "2026-12-15", "reason": "waiting on the ad console to verify the domain" }
+   ```
+
+   The deadline must be at most 21 days out and the reason must say what is
+   awaited. That deploy goes live with the ad SDK off and no seller declared: it
+   exists to give the console and Playgama a URL they can open. It earns
+   nothing, and the Actions log carries a warning on the run that used it.
+3. **Verify, then write.** Verify the domain in the ad console and commit
+   `public/ads.txt`:
+
+   ```
+   google.com, pub-<your publisher id>, DIRECT, f08c47fec0942fa0
+   ```
+
+   Create the Playgama channel and paste its id into `src/games.ts`
+   (`export const CLID = "…"`).
+4. **Close the window.** Delete `monetization-bootstrap.json`. Every later
+   deploy must print "The deploy can earn".
+
+What a window never covers: a missing domain, an `ads.txt` that exists but is
+wrong (placeholder id, comments only, bad relation, bad tag id), a placeholder
+`CLID`, an expired deadline, one past the cap, or a leftover window after
+everything is set. "Not obtained yet" is the only deferrable state, so the
+bootstrap cannot become where a placeholder lives.
+
+## What runs on every push to `main`
+
+| step | proves |
+| --- | --- |
+| `check:games` | every build folder is submittable (Bridge runs in Chrome) |
+| `test:approval` | a staged build cannot reach `dist/`, `--pin` or the page |
+| `test:gate-cache` | a skipped browser pass is keyed on the build and the gate |
+| `test:bootstrap` | the first-deploy window expires, caps and refuses on its own |
+| `check:builds` | released builds still match their recorded digests |
+| `check:cards` | the page's cards match the slate and the pin |
+| `check:monetization` | the deploy can earn: domain, `ads.txt`, `CLID` |
+| `check:size` | `dist/` fits the 25 MB budget |
+
+The workflow then rewrites `https://example.com` to the real origin, writes
+`dist/CNAME`, prunes `dist/` to approved builds and publishes. Pages must be set
+to deploy from **GitHub Actions** (Settings → Pages) once, by hand.
