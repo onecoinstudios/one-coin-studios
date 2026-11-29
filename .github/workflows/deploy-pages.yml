@@ -47,6 +47,14 @@ jobs:
       - name: Validate game build folders
         run: bun run check:games
 
+      # The approval gate spans three commands, so it gets a fixture of its own:
+      # a throwaway repo where a staged build must be withheld from dist,
+      # refused by --pin and refused by check:builds --dist, and where --approve
+      # publishes exactly that one version. A change that quietly lets an
+      # unapproved build through fails here, before anything is built.
+      - name: Test the approval gate
+        run: bun run test:approval
+
       # A released build is immutable, and the play page loads it from the
       # versioned path in releases.json. Recomposing each release's content
       # digest from the files in the repo proves the served copy is still the

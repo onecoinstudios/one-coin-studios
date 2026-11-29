@@ -15,6 +15,7 @@
     "check:games": "bun scripts/package-game.ts public --all",
     "check:builds": "bun scripts/check-builds.ts",
     "stage:builds": "bun scripts/stage-builds.ts",
+    "test:approval": "bun scripts/test-approval-gate.ts",
     "check:size": "bun scripts/check-size.ts"
   },
   "type": "module"
