@@ -17,6 +17,9 @@
  *     new build staged and unpinnable, and still leaves one version in dist/
  *   - once 1.0.1 is approved too, pinning back to 1.0.0 serves the older build
  *     while dist/ carries both approved ones — a rollback, not an edit
+ *   - a second game sits staged while the first is approved: dist/ keeps the
+ *     approved game and prunes the other, because the prune is per game and
+ *     not merely per version
  *
  * The last parts are the routine cases: every update is a new release, and the
  * gate has to hold while the previous version is live and earning; a rollback
@@ -32,6 +35,8 @@ import { join, resolve } from "node:path";
 
 /** A slug that is in the real slate, so check:builds also checks the page pin. */
 const SLUG = "lucky-nines";
+/** A second game, so the gate is exercised with two slugs in one ledger. */
+const SLUG_2 = "market-day";
 const VERSION = "1.0.0";
 const VERSION_2 = "1.0.1";
 const REFERENCE = "fixture:approval-gate";
@@ -93,14 +98,23 @@ const tmp = mkdtempSync(join(tmpdir(), "approval-gate-"));
 
 const scriptPath = (name: string): string => join(tmp, "scripts", name);
 const game = join(tmp, "games", SLUG);
+const otherGame = join(tmp, "games", SLUG_2);
+
+/** A minimal build: enough for the packaging checks, nothing to run. */
+function writeBuild(dir: string, title: string): void {
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "index.html"), FIXTURE_HTML.replace("Approval gate fixture", title));
+  writeFileSync(join(dir, "playgama-bridge.js"), "window.bridge = window.bridge || {};\n");
+  writeFileSync(join(dir, "playgama-bridge-config.json"), FIXTURE_CONFIG);
+}
 
 function ledger(): { games: Array<{ active: string; releases: Array<{ version: string; approval: unknown }> }> } {
   return JSON.parse(readFileSync(join(tmp, "releases.json"), "utf8"));
 }
 
-/** Which versions of the game the deploy artifact carries right now. */
-function distVersions(): string[] {
-  const dir = join(tmp, "dist", "builds", SLUG);
+/** Which versions of a game the deploy artifact carries right now. */
+function distVersions(slug: string = SLUG): string[] {
+  const dir = join(tmp, "dist", "builds", slug);
   if (!existsSync(dir)) return [];
   return readdirSync(dir, { withFileTypes: true })
     .filter((entry) => entry.isDirectory())
@@ -124,9 +138,7 @@ try {
   writeFileSync(join(tmp, "releases.json"), `${JSON.stringify({ games: [] }, null, 2)}\n`);
 
   mkdirSync(game, { recursive: true });
-  writeFileSync(join(game, "index.html"), FIXTURE_HTML);
-  writeFileSync(join(game, "playgama-bridge.js"), "window.bridge = window.bridge || {};\n");
-  writeFileSync(join(game, "playgama-bridge-config.json"), FIXTURE_CONFIG);
+  writeBuild(game, "Approval gate fixture");
 
   console.log(`\nApproval gate fixture  ${tmp}\n`);
 
@@ -210,10 +222,7 @@ try {
   report("check:builds accepts the page pin", pageCheck.code === 0, pageCheck.out);
 
   /* 6. A routine update arrives while the approved version is already live. */
-  writeFileSync(
-    join(game, "index.html"),
-    FIXTURE_HTML.replace("Approval gate fixture", "Approval gate fixture, second cut"),
-  );
+  writeBuild(game, "Approval gate fixture, second cut");
 
   const secondRun = run(scriptPath("package-game.ts"), [game, "--release", VERSION_2, "--no-runtime"], tmp);
   const current = ledger().games[0];
@@ -330,6 +339,82 @@ try {
     "the page serves the pinned version, not the newer one",
     servedCheck.code === 0 && servedCheck.out.includes(pinnedUrl) && !servedCheck.out.includes(newerUrl),
     servedCheck.out,
+  );
+
+  /* 8. Two games at once: one approved, one still waiting for review. */
+  writeBuild(otherGame, "Market day fixture");
+  const otherRelease = run(
+    scriptPath("package-game.ts"),
+    [otherGame, "--release", VERSION, "--no-runtime"],
+    tmp,
+  );
+  const stagedGame = ledger().games.find((entry) => entry.slug === SLUG_2);
+  report(
+    "--release stages the second game",
+    otherRelease.code === 0 && stagedGame?.active === "" && stagedGame.releases[0]?.approval === null,
+    `${otherRelease.out}\nledger: ${JSON.stringify(stagedGame)}`,
+  );
+  report(
+    "the approved game is untouched by the second release",
+    ledger().games.find((entry) => entry.slug === SLUG)?.active === VERSION,
+    `ledger: ${JSON.stringify(ledger().games.find((entry) => entry.slug === SLUG))}`,
+  );
+
+  reproduceDist();
+  // Without this the prune assertion could pass because the build was never
+  // in dist to begin with.
+  report(
+    "the staged game does start in dist",
+    distVersions(SLUG_2).includes(VERSION),
+    `dist/${SLUG_2}: ${JSON.stringify(distVersions(SLUG_2))}`,
+  );
+  const stagedInDist = run(scriptPath("check-builds.ts"), ["--dist", "dist"], tmp);
+  report(
+    "check:builds --dist names the other game's staged build",
+    stagedInDist.code === 1 && stagedInDist.out.includes(`dist/builds/${SLUG_2}/${VERSION}`),
+    stagedInDist.out,
+  );
+
+  const mixedStage = run(scriptPath("stage-builds.ts"), ["dist"], tmp);
+  // Only the per-build lines, not the "Staging games for deploy" heading.
+  const stageLines = mixedStage.out.split("\n").map((line) => line.trim());
+  const deployLines = stageLines.filter((line) => line.startsWith("deploy"));
+  const withholdLines = stageLines.filter((line) => line.startsWith("withhold"));
+  report(
+    "stage-builds withholds the staged game",
+    withholdLines.length === 1 && withholdLines[0].includes(`${SLUG_2}/${VERSION}`),
+    mixedStage.out,
+  );
+  report(
+    "stage-builds still deploys the approved game",
+    deployLines.length === 2 && deployLines.some((line) => line.includes(`${SLUG}/${VERSION}`)),
+    mixedStage.out,
+  );
+  report(
+    "dist carries only the approved game",
+    JSON.stringify(distVersions(SLUG)) === JSON.stringify([VERSION, VERSION_2]),
+    `dist/${SLUG}: ${JSON.stringify(distVersions(SLUG))}`,
+  );
+  report(
+    "the staged game is pruned from dist",
+    distVersions(SLUG_2).length === 0 && !existsSync(join(tmp, "dist", "builds", SLUG_2)),
+    `dist/${SLUG_2}: ${JSON.stringify(distVersions(SLUG_2))}`,
+  );
+
+  const mixedCheck = run(scriptPath("check-builds.ts"), ["--dist", "dist"], tmp);
+  report(
+    "check:builds --dist accepts one approved game and one staged",
+    mixedCheck.code === 0,
+    mixedCheck.out,
+  );
+
+  const mixedPage = run(scriptPath("check-builds.ts"), [], tmp);
+  report(
+    "the page serves the approved game and shows nothing for the staged one",
+    mixedPage.code === 0 &&
+      mixedPage.out.includes(`builds/${SLUG}/${VERSION}/index.html`) &&
+      mixedPage.out.includes(`${SLUG_2} shows the empty state`),
+    mixedPage.out,
   );
 } finally {
   rmSync(tmp, { recursive: true, force: true });
