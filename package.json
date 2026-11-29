@@ -17,7 +17,8 @@
     "check:cards": "bun scripts/check-cards.ts",
     "stage:builds": "bun scripts/stage-builds.ts",
     "test:approval": "bun scripts/test-approval-gate.ts",
-    "check:size": "bun scripts/check-size.ts"
+    "check:size": "bun scripts/check-size.ts",
+    "check:all": "bun scripts/check-all.ts"
   },
   "type": "module"
 }

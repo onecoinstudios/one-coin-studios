@@ -1,0 +1,155 @@
+#!/usr/bin/env bun
+/**
+ * check:all — the whole verification chain, locally, in CI's order.
+ *
+ *   bun run check:all
+ *
+ * Every guard in this factory is its own command, and CI runs them one after
+ * another (see .github/workflows/deploy-pages.yml). Running them by hand means
+ * remembering five names and the order, which is exactly what gets skipped at
+ * the end of a long session — and then a mistyped slug or a build that no longer
+ * matches its recorded digest is discovered by the push, after the commit exists.
+ *
+ * This is that same chain, once:
+ *
+ *   check:games     every build folder is submittable to Playgama
+ *   test:approval   an unapproved build cannot reach dist/
+ *   check:builds    every released build still matches its recorded digest
+ *   check:cards     the studio page's cards match the slate
+ *   check:size      dist/ fits the deploy budget
+ *
+ * Each step runs as `bun run <name>` — the command CI runs, not a copy of its
+ * logic — so this runner cannot drift from the pipeline. The steps stop at the
+ * first failure because CI does: a later step often reports on state an earlier
+ * one was supposed to guarantee (a size figure for a dist/ the gate rejected is
+ * noise), and the point is to reproduce what the push would have said.
+ *
+ * check:size measures dist/, so it needs a build. Without one the step is
+ * skipped and the summary says so, rather than claiming a pass it did not earn.
+ *
+ * Exits 0 when every step that ran passed, 1 when one failed, 2 on bad usage.
+ */
+import { existsSync } from "node:fs";
+
+type Step = {
+  script: string;
+  what: string;
+  /** Something that must exist for the step to mean anything. */
+  needs?: string;
+};
+
+const CHAIN: Step[] = [
+  { script: "check:games", what: "every build folder is submittable to Playgama" },
+  { script: "test:approval", what: "an unapproved build cannot reach dist/" },
+  { script: "check:builds", what: "released builds still match their recorded digests" },
+  { script: "check:cards", what: "the studio page's cards match the slate" },
+  { script: "check:size", what: "dist/ fits the deploy budget", needs: "dist" },
+];
+
+const useColor = Boolean(process.stdout.isTTY) && !process.env.NO_COLOR;
+const paint = (code: string) => (text: string) => (useColor ? `\u001b[${code}m${text}\u001b[0m` : text);
+const red = paint("31");
+const green = paint("32");
+const yellow = paint("33");
+const dim = paint("2");
+const bold = paint("1");
+
+function usage(): void {
+  console.log(
+    [
+      bold("Usage"),
+      "  bun run check:all",
+      "",
+      "  Runs the five verification steps a push would run, in the same order,",
+      "  and stops at the first one that fails.",
+      "  check:size is skipped when there is no dist/ to measure.",
+      "",
+      "Exits 0 when every step that ran passed, 1 when one failed.",
+    ].join("\n"),
+  );
+}
+
+function humanMs(ms: number): string {
+  return ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`;
+}
+
+async function main(): Promise<number> {
+  const argv = process.argv.slice(2);
+  if (argv.includes("--help") || argv.includes("-h")) {
+    usage();
+    return 0;
+  }
+
+  const unknown = argv.find((arg) => arg.startsWith("-"));
+  if (unknown) {
+    console.error(red(`Unknown option ${unknown}`));
+    return 2;
+  }
+
+  const total = CHAIN.length;
+  const started = Date.now();
+  const skipped: Step[] = [];
+
+  console.log(bold("\nVerification chain") + dim(`  ${total} steps, in the order CI runs them`));
+
+  for (const [index, step] of CHAIN.entries()) {
+    const position = `${index + 1}/${total}`;
+
+    if (step.needs && !existsSync(step.needs)) {
+      skipped.push(step);
+      console.log(`\n${yellow(bold(`▸ ${position} ${step.script}`))} ${dim(step.what)}`);
+      console.log(
+        `${yellow("SKIP")} ${step.script} ${dim(`— no ${step.needs}/ to measure. Run \`bun run build\` first.`)}`,
+      );
+      continue;
+    }
+
+    console.log(`\n${bold(`▸ ${position} ${step.script}`)} ${dim(step.what)}`);
+
+    const stepStarted = Date.now();
+    const proc = Bun.spawn([process.execPath, "run", step.script], {
+      stdout: "inherit",
+      stderr: "inherit",
+    });
+    await proc.exited;
+
+    const elapsed = humanMs(Date.now() - stepStarted);
+    const rest = CHAIN.slice(index + 1).map((entry) => entry.script);
+
+    if (proc.exitCode !== 0) {
+      const how =
+        proc.exitCode === null ? `killed by ${proc.signalCode ?? "a signal"}` : `exit ${proc.exitCode}`;
+      // The step has already explained itself; name the one that stopped the
+      // chain, and say plainly what never got a chance to run.
+      console.log(`\n${red(bold(`${step.script} failed`))} ${dim(`— ${how} after ${elapsed}`)}`);
+      if (rest.length > 0) console.log(dim(`Not run: ${rest.join(", ")}`));
+      console.log(
+        dim("\nCI runs this same chain in this order, so this is the failure the push would have hit.\n"),
+      );
+      return 1;
+    }
+
+    console.log(`${green("PASS")} ${step.script} ${dim(elapsed)}`);
+  }
+
+  const elapsed = humanMs(Date.now() - started);
+  const ran = total - skipped.length;
+
+  if (skipped.length === 0) {
+    console.log(`\n${green(bold("All clear"))} ${dim(`— ${total} steps passed in ${elapsed}`)}\n`);
+    return 0;
+  }
+
+  console.log(
+    `\n${green(bold("Passed"))} ${dim(
+      `— ${ran} of ${total} steps in ${elapsed}, skipped: ${skipped.map((step) => step.script).join(", ")}`,
+    )}`,
+  );
+  console.log(
+    yellow("The size budget was not checked") +
+      dim(" — run `bun run build`, then this again, before pushing a change to public/ or the page.\n"),
+  );
+  return 0;
+}
+
+process.exit(await main());
