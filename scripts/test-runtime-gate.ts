@@ -9,20 +9,25 @@
  * and editing it back — a demonstration that leaves nothing behind to notice
  * when the check stops working.
  *
- * So the gate gets a fixture. It builds three throwaway games around the real
+ * So the gate gets a fixture. It builds four throwaway games around the real
  * vendored Bridge SDK: one whose ads work, one whose shipped config disables
- * interstitials, and one whose config disables rewarded ads. The second two are
- * ordinary export mistakes — the Bridge config offers those switches, and the
- * SDK folds them into the support flags — and either one leaves the build
- * unable to earn from that ad type. Running the real `package:game` over them
- * must:
+ * interstitials, one whose config disables rewarded ads, and one whose own game
+ * code replaces the interstitial call. The config pair are ordinary export
+ * mistakes — the Bridge config offers those switches, and the SDK folds them
+ * into the support flags — and either one leaves the build unable to earn from
+ * that ad type; they fail on the support flag, before an ad is ever requested.
+ * The fourth never reaches the support flags: it lies about being wired up, so
+ * Bridge starts an interstitial and no state ever follows. That is the path a
+ * build with a stub where the ad call should be takes, and it is the only way
+ * the never-closed branch is exercised. Running the real `package:game` over
+ * them must:
  *
  *   - pass the working build, with both ad state sequences in the log, so the
- *     two failures mean "this ad path breaks the build", not "the fixture is
+ *     failures mean "this ad path breaks the build", not "the fixture is
  *     broken"
  *   - refuse each broken build with a FAIL Revenue line whose reason names the
- *     ad type, while the game itself still passes the runtime line — the point
- *     is that a build can run perfectly and still not earn
+ *     ad path that broke, while the game itself still passes the runtime line —
+ *     the point is that a build can run perfectly and still not earn
  *   - delete the archive of every build it refused, since a refused archive on
  *     disk is one somebody could otherwise upload
  *
@@ -49,10 +54,12 @@ function usage(): void {
       "Usage",
       "  bun run test:runtime",
       "",
-      "  Runs the real package:game over three throwaway builds — one that can",
-      "  show ads, one with interstitials disabled in its config and one with",
-      "  rewarded ads disabled — and proves the gate passes the first and refuses",
-      "  the other two with a reason naming the ad type, leaving no archive.",
+      "  Runs the real package:game over four throwaway builds — one that can",
+      "  show ads, one with interstitials disabled in its config, one with",
+      "  rewarded ads disabled and one whose game code replaces the interstitial",
+      "  call so no ad state ever arrives — and proves the gate passes the first",
+      "  and refuses the rest with the reason that path produces, leaving no",
+      "  archive.",
       "  Skips, exit 0, when there is no Chrome or Chromium to run them in.",
       "",
       "Exits 0 when every assertion passes, 1 when one fails, 2 on bad usage.",
@@ -89,11 +96,13 @@ const FIXTURE_HTML = `<!doctype html>
 `;
 
 /** The minimum a build owes the platform: initialize, then game_ready. */
-const FIXTURE_GAME = `(function () {
+const FIXTURE_GAME_START = `(function () {
   "use strict";
 
   var bridge = window.bridge;
+`;
 
+const FIXTURE_GAME_END = `
   bridge
     .initialize()
     .then(function () {
@@ -103,6 +112,33 @@ const FIXTURE_GAME = `(function () {
       /* storage is never allowed to stop the game starting */
     })
     .then(function () {
+      bridge.platform.sendMessage("game_ready");
+    });
+})();
+`;
+
+const FIXTURE_GAME = `${FIXTURE_GAME_START}${FIXTURE_GAME_END}`;
+
+/**
+ * The same game with no ad integration behind the call: the build replaces
+ * showInterstitial with a placeholder as soon as initialize resolves, before it
+ * reports ready. Bridge only exposes advertisement once initialised, which is
+ * why the assignment sits inside the promise; from then on the object the gate
+ * calls is the one the game patched. It loads and reports ready like any good
+ * build, and the ad it claims to show never starts — which is precisely what a
+ * stub left in a shipped build does to the studio's revenue.
+ */
+const FIXTURE_GAME_STUBBED_AD = `(function () {
+  "use strict";
+
+  var bridge = window.bridge;
+
+  bridge
+    .initialize()
+    .then(function () {
+      // TODO: wire up the real ad call. The placeholder answers the game's call
+      // and never asks the platform for anything.
+      bridge.advertisement.showInterstitial = function () {};
       bridge.platform.sendMessage("game_ready");
     });
 })();
@@ -140,6 +176,8 @@ type Case = {
   /** Also the build folder's name, and what the report calls it. */
   slug: string;
   config: string;
+  /** The build's own game code; the working fixture unless stated. */
+  game?: string;
   /** What the gate must say, or null when the build is expected to pass. */
   reason: RegExp | null;
 };
@@ -148,6 +186,14 @@ const CASES: Case[] = [
   { slug: "ads-work", config: CONFIG_OK, reason: null },
   { slug: "no-interstitial", config: CONFIG_NO_INTERSTITIAL, reason: /does not support interstitials/ },
   { slug: "no-rewarded", config: CONFIG_NO_REWARDED, reason: /does not support rewarded ads/ },
+  // Ads are supported, so the gate only finds this one by driving the ad and
+  // waiting: the reason has to be the missing close, not a support flag.
+  {
+    slug: "stubbed-ad",
+    config: CONFIG_OK,
+    game: FIXTURE_GAME_STUBBED_AD,
+    reason: /the interstitial never closed \(states: none\)/,
+  },
 ];
 
 let failures = 0;
@@ -180,11 +226,11 @@ function run(args: string[]): Run {
   };
 }
 
-function writeBuild(slug: string, config: string): { folder: string; archive: string } {
+function writeBuild(slug: string, config: string, game = FIXTURE_GAME): { folder: string; archive: string } {
   const folder = join(tmp, "games", slug);
   mkdirSync(folder, { recursive: true });
   writeFileSync(join(folder, "index.html"), FIXTURE_HTML.replace("Runtime gate fixture", `Runtime gate fixture — ${slug}`));
-  writeFileSync(join(folder, "game.js"), FIXTURE_GAME);
+  writeFileSync(join(folder, "game.js"), game);
   writeFileSync(join(folder, "playgama-bridge-config.json"), config);
   cpSync(BRIDGE, join(folder, "playgama-bridge.js"));
   return { folder, archive: join(tmp, "out", `${slug}.zip`) };
@@ -211,7 +257,7 @@ try {
   console.log(`\nThe gate on builds that cannot earn  ${tmp}\n`);
 
   for (const testCase of CASES) {
-    const { folder, archive } = writeBuild(testCase.slug, testCase.config);
+    const { folder, archive } = writeBuild(testCase.slug, testCase.config, testCase.game);
     const result = run([folder, "--out", archive]);
     const passed = result.code === 0;
     const kept = existsSync(archive);
