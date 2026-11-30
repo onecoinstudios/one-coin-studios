@@ -122,54 +122,31 @@ const FIXTURE_GAME_END = `
 const FIXTURE_GAME = `${FIXTURE_GAME_START}${FIXTURE_GAME_END}`;
 
 /**
- * The same game with no ad integration behind the call: the build replaces
- * showInterstitial with a placeholder as soon as initialize resolves, before it
- * reports ready. Bridge only exposes advertisement once initialised, which is
- * why the assignment sits inside the promise; from then on the object the gate
- * calls is the one the game patched. It loads and reports ready like any good
- * build, and the ad it claims to show never starts — which is precisely what a
- * stub left in a shipped build does to the studio's revenue.
+ * A build that reports ready with one ad call unplugged: as soon as initialize
+ * resolves it replaces `method` on bridge.advertisement with a placeholder,
+ * then sends game_ready. Bridge only exposes advertisement once initialised,
+ * which is why the assignment sits inside the promise; from then on the object
+ * the gate calls is the one the game patched. The build loads and reports ready
+ * like any good game, and the ad it claims to show never starts — which is
+ * precisely what a stub left in a shipped build does to the studio's revenue.
+ *
+ * `ad` names the ad type in the game's own TODO so each fixture reads like the
+ * build it stands in for; covering another ad type is one more call to this and
+ * one more case below.
  */
-const FIXTURE_GAME_STUBBED_AD = `(function () {
-  "use strict";
-
-  var bridge = window.bridge;
-
+function stubbedAd(method: "showInterstitial" | "showRewarded", ad: string): string {
+  return `${FIXTURE_GAME_START}
   bridge
     .initialize()
     .then(function () {
-      // TODO: wire up the real ad call. The placeholder answers the game's call
+      // TODO: wire up the real ${ad}. The placeholder answers the game's call
       // and never asks the platform for anything.
-      bridge.advertisement.showInterstitial = function () {};
+      bridge.advertisement.${method} = function () {};
       bridge.platform.sendMessage("game_ready");
     });
 })();
 `;
-
-/**
- * The same game with no reward behind the rewarded call: the build replaces
- * showRewarded with a placeholder as soon as initialize resolves, then reports
- * ready. The interstitial is untouched, so the gate drives it, Bridge runs it
- * and this build clears the support flags and the interstitial branch — the
- * plainest proof that the rewarded branch fails on its own. As far as the game
- * can tell the rewarded ad closes and the player is never rewarded, because the
- * platform was never asked.
- */
-const FIXTURE_GAME_STUBBED_REWARD = `(function () {
-  "use strict";
-
-  var bridge = window.bridge;
-
-  bridge
-    .initialize()
-    .then(function () {
-      // TODO: wire up the real rewarded ad. The placeholder answers the game's
-      // call and never asks the platform for anything, so no reward arrives.
-      bridge.advertisement.showRewarded = function () {};
-      bridge.platform.sendMessage("game_ready");
-    });
-})();
-`;
+}
 
 const CONFIG_OK = `{
   "advertisement": {
@@ -218,7 +195,7 @@ const CASES: Case[] = [
   {
     slug: "stubbed-ad",
     config: CONFIG_OK,
-    game: FIXTURE_GAME_STUBBED_AD,
+    game: stubbedAd("showInterstitial", "interstitial"),
     reason: /the interstitial never closed \(states: none\)/,
   },
   // Interstitials still work and both support flags are set, so the only way
@@ -227,7 +204,7 @@ const CASES: Case[] = [
   {
     slug: "stubbed-reward",
     config: CONFIG_OK,
-    game: FIXTURE_GAME_STUBBED_REWARD,
+    game: stubbedAd("showRewarded", "rewarded ad"),
     reason: /the rewarded ad closed without rewarding \(states: none\)/,
   },
 ];
