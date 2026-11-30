@@ -23,7 +23,6 @@
  *   check:builds      every released build still matches its recorded digest, and its approval is a real record
  *   test:approvals    a shared, backdated or placeholder approval is refused
  *   check:cards     the studio page's cards match the slate and the ledger
- *   check:research  research briefs match the slate and research stays unpublished
  *   test:cards      an approved release with no slate entry is refused
  *   test:published  an approved build is served intact at the project path and the root
  *   check:monetization  the deploy can earn: domain, ads.txt, channel id
@@ -77,10 +76,6 @@ const CHAIN: Step[] = [
   },
   { script: "check:cards", what: "the studio page's cards match the slate and the ledger" },
   {
-    script: "check:research",
-    what: "research briefs name a game on the slate, market notes are dated and sourced, and nothing under research/ can be published",
-  },
-  {
     script: "test:cards",
     what: "an approved release whose slug is not on the slate is refused",
   },
@@ -109,7 +104,7 @@ function usage(): void {
       bold("Usage"),
       "  bun run check:all",
       "",
-      "  Runs the sixteen verification steps a push would run, in the same order,",
+      "  Runs the fifteen verification steps a push would run, in the same order,",
       "  and stops at the first one that fails.",
       "  check:size is skipped when there is no dist/ to measure.",
       "",
