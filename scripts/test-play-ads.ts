@@ -36,6 +36,10 @@
  * reloads the same build as a plain frame both times, with the game reaching
  * "playing".
  *
+ * The healthy pass also fails on console warnings, read from the Log domain where
+ * Chrome reports an iframe allow token it does not recognise; the failure phases
+ * are excluded from that count because they provoke errors on purpose.
+ *
  * Chrome is what runs the page, so the fixture skips — exit 0 and a line saying
  * so — when no browser is found, like test:runtime. The build is not skipped:
  * a site that cannot produce dist/play/index.html fails here.
@@ -71,7 +75,8 @@ function usage(): void {
       "  that the host is initialised with that channel id, game id and the",
       "  frame's origin — the lane the runtime gate cannot see. It then fails the",
       "  wrap host, and then the ads SDK itself, and proves the game still mounts",
-      "  and reaches play both times.",
+      "  and reaches play both times. The healthy pass also fails on console",
+      "  warnings, including an iframe allow token Chrome does not recognise.",
       "  Skips, exit 0, when there is no Chrome or Chromium to run the page in.",
       "",
       "Exits 0 when every assertion passes, 1 when one fails, 2 on bad usage.",
@@ -340,6 +345,7 @@ try {
   const requested: string[] = [];
   const unexpected: string[] = [];
   const consoleErrors: string[] = [];
+  const consoleWarnings: string[] = [];
   /** Set for the failure passes: any Playgama URL containing this answers with a network error. */
   let failUrl: string | null = null;
 
@@ -377,9 +383,24 @@ try {
       return;
     }
 
+    // Chrome reports an iframe allow token it does not recognise through the Log
+    // domain, not console.*: without this the page looks clean to the console API
+    // while DevTools shows "Unrecognized feature" on every load.
+    if (message.method === "Log.entryAdded") {
+      const params = (message.params ?? {}) as Record<string, unknown>;
+      const entry = (params.entry ?? {}) as Record<string, unknown>;
+      const level = String(entry.level ?? "");
+      const text = String(entry.text ?? "");
+      if (!text) return;
+      if (level === "error") consoleErrors.push(text);
+      else if (level === "warning") consoleWarnings.push(text);
+      return;
+    }
+
     if (message.method === "Runtime.consoleAPICalled") {
       const params = (message.params ?? {}) as Record<string, unknown>;
-      if (params.type !== "error") return;
+      const kind = params.type;
+      if (kind !== "error" && kind !== "warning") return;
       const args = Array.isArray(params.args) ? params.args : [];
       const text = args
         .map((arg) => {
@@ -387,12 +408,14 @@ try {
           return String(entry.value ?? entry.description ?? "");
         })
         .join(" ");
-      if (text) consoleErrors.push(text);
+      if (!text) return;
+      (kind === "error" ? consoleErrors : consoleWarnings).push(text);
     }
   });
 
   await cdp.send("Page.enable", {}, sessionId);
   await cdp.send("Runtime.enable", {}, sessionId);
+  await cdp.send("Log.enable", {}, sessionId);
   await cdp.send("Network.enable", {}, sessionId);
   // The page's fonts are third-party and irrelevant here; block them so the run
   // is identical offline and nothing decides to wait on the network.
@@ -449,6 +472,7 @@ try {
       `asked  ${requested.join(", ") || "nothing"}`,
       unexpected.length > 0 ? `unexpected  ${unexpected.join(", ")}` : "",
       consoleErrors.length > 0 ? `console  ${consoleErrors.slice(-4).join(" | ")}` : "",
+      consoleWarnings.length > 0 ? `warnings  ${consoleWarnings.slice(-4).join(" | ")}` : "",
     ]
       .filter(Boolean)
       .join("\n");
@@ -492,6 +516,13 @@ try {
   report(
     "the ads path did not fall back",
     !consoleErrors.some((line) => line.includes("Playgama ads unavailable")),
+    them(),
+  );
+  // Before any failure phase: those deliberately provoke errors, so a warning
+  // count taken afterwards would say nothing about the page players get.
+  report(
+    "the ads lane logs no console warnings, so the frame's allow list is clean",
+    consoleWarnings.length === 0,
     them(),
   );
   report("the play page does not show the not-public state", Boolean(state?.emptyHidden), them());
