@@ -151,6 +151,7 @@ deferrable state, so the bootstrap cannot become where a placeholder lives.
 | `check:cards` | the page's cards match the slate, the pin and the ledger — an approved release whose slug is not on the slate fails |
 | `test:cards` | an approved release off the slate is refused, a staged one is not, and the checked-in page still passes |
 | `test:published` | an approved build, its assets and the Bridge config beside it resolve under `/one-coin-studios/` **and** at `/` for a custom domain, and `ads.txt` stays absent (synthetic approval in a temp copy) |
+| `test:origin` | the deploy's rewrite of `https://example.com` to the real Pages origin replaces every canonical, OG, JSON-LD, `sitemap.xml` and `robots.txt` URL, refuses a placeholder it missed, and is idempotent (temp fixture + a copy of `dist/`) |
 | `check:monetization` | the deploy can earn: domain, `ads.txt`, `CLID` |
 | `check:size` | `dist/` fits the fixed 25 MB budget (`--release` enforces the same number first) |
 

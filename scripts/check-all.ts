@@ -25,6 +25,7 @@
  *   check:cards     the studio page's cards match the slate and the ledger
  *   test:cards      an approved release with no slate entry is refused
  *   test:published  an approved build is served intact at the project path and the root
+ *   test:origin     the deploy's origin rewrite replaces every placeholder and misses nothing
  *   check:monetization  the deploy can earn: domain, ads.txt, channel id
  *   check:size      dist/ fits the fixed 25 MB deploy budget
  *
@@ -84,6 +85,10 @@ const CHAIN: Step[] = [
     what: "an approved build, its assets and its Bridge config resolve under both the /one-coin-studios/ path and a domain root",
   },
   {
+    script: "test:origin",
+    what: "the deploy's placeholder-origin rewrite replaces every canonical, OG, sitemap and robots URL and fails on one it missed",
+  },
+  {
     script: "check:monetization",
     what: "the deploy can earn: custom domain, ads.txt, Playgama channel id",
   },
@@ -104,7 +109,7 @@ function usage(): void {
       bold("Usage"),
       "  bun run check:all",
       "",
-      "  Runs the fifteen verification steps a push would run, in the same order,",
+      "  Runs the sixteen verification steps a push would run, in the same order,",
       "  and stops at the first one that fails.",
       "  check:size is skipped when there is no dist/ to measure.",
       "",

@@ -282,13 +282,7 @@ jobs:
           # to the real address before uploading.
           if [ -n "${SITE_ORIGIN:-}" ]; then
             echo "Rewriting origin to $SITE_ORIGIN"
-            find dist -type f \( -name '*.html' -o -name '*.xml' -o -name '*.txt' \) -print0 \
-              | while IFS= read -r -d '' file; do
-                  sed -i "s|https://example\.com|$SITE_ORIGIN|g" "$file"
-                done
-            grep -rl 'https://example\.com' dist \
-              && { echo "::error::Placeholder origin left in dist"; exit 1; } \
-              || true
+            bun scripts/rewrite-origin.ts dist "$SITE_ORIGIN"
           fi
 
           # Pages needs the custom domain as a file in the published root.
@@ -304,6 +298,12 @@ jobs:
       # be absent. A game that has not been approved cannot reach a player.
       - name: Verify the deploy carries only approved games
         run: bun scripts/check-builds.ts --dist dist
+
+      # The origin rewrite runs inside the Build step above. This exercises the
+      # same command against a fixture and a copy of this dist/, so a file the
+      # rewrite misses fails here instead of shipping example.com canonical URLs.
+      - name: Test the published-origin rewrite
+        run: bun run test:origin
 
       # dist/ is what a player downloads, game builds included: a careless commit
       # to public/ shows up as page weight, so it fails the build here instead.
