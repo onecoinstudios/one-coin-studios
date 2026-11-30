@@ -114,6 +114,7 @@ bootstrap cannot become where a placeholder lives.
 | `check:games` | every build folder is submittable (Bridge runs in Chrome, both ads complete) |
 | `test:approval` | a staged build cannot reach `dist/`, `--pin` or the page |
 | `test:gate-cache` | a skipped browser pass is keyed on the build and the gate |
+| `test:runtime` | a build whose interstitial or rewarded ad cannot complete is refused (skips without a browser) |
 | `test:bootstrap` | the first-deploy window expires, caps and refuses on its own |
 | `test:help` | every command still prints `--help`/`-h` and refuses options it does not know |
 | `check:builds` | released builds still match their recorded digests |

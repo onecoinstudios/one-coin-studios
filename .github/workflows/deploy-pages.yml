@@ -86,6 +86,19 @@ jobs:
       - name: Test the gate cache
         run: bun run test:gate-cache
 
+      # The gate now runs each build as a fake but real Playgama platform so the
+      # ads actually execute, and that check was added the hard way: a build
+      # passed review-shaped checks while its ad path had never been asked for
+      # an ad. Its failure modes were proven by hand and left nothing behind,
+      # so this fixture builds three throwaway games around the real Bridge SDK
+      # — one whose ads work, one with interstitials disabled in its config, one
+      # with rewarded disabled — and requires the first to pass with both ad
+      # state sequences and the other two to be refused, with no archive left.
+      # The runner image has Chrome, so the check runs; without a browser the
+      # fixture skips rather than failing the deploy.
+      - name: Test the revenue gate refuses broken ads
+        run: bun run test:runtime
+
       # The first deploy is allowed through a dated window in
       # monetization-bootstrap.json, so the window is the one place a red
       # monetization state may deploy. Its fixture runs the real check against a
