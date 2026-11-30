@@ -12,22 +12,24 @@ underneath.
 ## Core loop
 
 Tap an empty square to drop the next tile. Equal neighbours merge into the next
-step of the ladder — 1 · 3 · 9 · 27 · 81 · 243. The clock is the opponent: the
-board is wiped at ninety seconds, and the coins made in that run are banked.
+step of the ladder — 1 · 3 · 9 · 27 · 81 · 243 · 729 · 2187. The clock is the
+opponent: the board is wiped at ninety seconds, and the coins made in that run
+are banked.
 
 ## Session shape
 
-90 seconds per run, starting on the first placement. The run ends when the
-clock reaches zero; the overlay offers *Play again* immediately, so a second run
-is one tap away. A rewarded ad can extend a finished run by 30 seconds, once per
-run.
+90 seconds per run, starting when the player presses Start (or *Play again*).
+The run ends when the clock reaches zero; the overlay offers *Play again*
+immediately, so a second run is one tap away. A rewarded ad can extend a
+finished run by 30 seconds, once per run.
 
 ## Progression
 
-Two things persist through Playgama Bridge Storage: the coin balance, and the
-highest tile ever reached. The unlock track is four milestones — 9, 27, 81, 243 —
-shown under the board, each marked as soon as the best tile reaches it. Nothing
-is stored in the browser.
+Three things persist through Playgama Bridge Storage, under the keys `coins`,
+`best` and `unlocks`: the coin balance, the highest tile ever reached, and the
+unlock flags, re-derived from the best tile when a save predates them. The unlock
+track is four milestones — 9, 27, 81, 243 — shown under the board, each marked as
+soon as the best tile reaches it. Nothing is stored in the browser.
 
 ## Monetisation
 
