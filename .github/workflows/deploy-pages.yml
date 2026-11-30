@@ -187,6 +187,12 @@ jobs:
       - name: Check the studio page cards
         run: bun run check:cards
 
+      # research/ is the only prose folder in the repo and it sits at the root,
+      # where vite makes any directory holding an index.html a route. This keeps
+      # briefs named after real games and the folder out of the site.
+      - name: Check research stays research
+        run: bun run check:research
+
       # check:cards reads the ledger as well as the page, and this is the fixture
       # for that half: a release Playgama approved for a slug the slate never
       # heard of still deploys its bytes (stage-builds keeps every approval), so

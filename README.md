@@ -4,6 +4,10 @@ A static studio site, published to GitHub Pages from `dist/`. The games are
 Playgama exports served from `public/builds/<slug>/<version>/`; nothing else is
 a backend, and no build reaches a player until Playgama has approved it.
 
+Game briefs and market notes live in `research/` — plain Markdown beside the
+games they describe. Research is not deployed: only `index.html`, `play/` and
+`public/` are built, and `research/` is excluded from the page routes.
+
 ```
 bun install
 bun run dev          # vite dev server, serves staged builds too
@@ -140,6 +144,7 @@ deferrable state, so the bootstrap cannot become where a placeholder lives.
 | `test:help` | every command still prints `--help`/`-h` and refuses options it does not know |
 | `check:builds` | released builds still match their recorded digests |
 | `check:cards` | the page's cards match the slate, the pin and the ledger — an approved release whose slug is not on the slate fails |
+| `check:research` | every `research/games/` brief is named after a slate slug, and nothing under `research/` can become a page (`public/research` and stray HTML fail) |
 | `test:cards` | an approved release off the slate is refused, a staged one is not, and the checked-in page still passes |
 | `test:published` | an approved build, its assets and the Bridge config beside it resolve under `/one-coin-studios/` **and** at `/` for a custom domain, and `ads.txt` stays absent (synthetic approval in a temp copy) |
 | `check:monetization` | the deploy can earn: domain, `ads.txt`, `CLID` |

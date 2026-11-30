@@ -5,8 +5,10 @@ import { defineConfig } from "vite";
 
 const root = fileURLToPath(new URL(".", import.meta.url));
 
-// Directories that are never routes: sources, build output, and dot-folders.
-const NOT_ROUTES = new Set(["src", "public", "dist", "node_modules"]);
+// Directories that are never routes: sources, build output, research notes and
+// dot-folders. research/ is listed explicitly so a pasted index.html there
+// cannot become a public page.
+const NOT_ROUTES = new Set(["src", "public", "dist", "node_modules", "research"]);
 
 /**
  * Static routes are real directories with a real index.html:
