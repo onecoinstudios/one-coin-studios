@@ -94,15 +94,34 @@ bun run package:game games/<slug> --pin 0.9.0
 
 The game's ads are Playgama's: the build calls the Bridge's `interstitial` and
 `rewarded` placements, and on Playgama's own pages Playgama supplies the ad
-context. On this site the play page loads Playgama's ad SDK and wrap host only
-when `CLID` in `src/games.ts` holds your partner channel id; while it is empty
-the page still plays the game, with ads off and no third-party scripts.
+context. A game with a Partners embed (below) is played that way and needs
+nothing here. For a game without one, the self-hosted lane loads Playgama's ad
+SDK and wrap host only when `CLID` in `src/games.ts` holds your partner channel
+id; while it is empty the page still plays the game, with ads off and no
+third-party scripts.
 
 `check:monetization` watches exactly that switch. An empty id is reported as
 **OFF** and the deploy is allowed — the game is playable, ads simply do not run.
 A well-formed id passes and names the channel the ads will be attributed to. A
 placeholder or malformed id fails, because it would load an SDK that cannot
 attribute an impression.
+
+### Partners embeds are the default
+
+Paste a game's embed URL from the Playgama Partners dashboard into
+`src/partners.ts`, keyed by its slate slug:
+
+```ts
+"lucky-nines": "https://…?clid=…",
+```
+
+The play page frames that URL **verbatim** — the `clid` and every other query
+parameter stay as issued — with `allow="autoplay; fullscreen; gamepad"` and
+`allowfullscreen`, and no `sandbox` attribute, so Playgama's ads keep running.
+No game file is copied into this repo; Playgama serves the build. A URL that is
+not https or has lost its `clid` is refused rather than played unpaid, and the
+game keeps using its approved self-hosted build until a valid embed is pasted
+in. `test:embeds` guards both rules.
 
 A custom domain and a root `ads.txt` belong to Playgama Ad's separate
 self-hosted earning programme (publisher id, Google Ad Exchange, payouts), which
@@ -126,6 +145,7 @@ Pages moves there, and the workflow's origin rewrite follows it.
 | `check:cards` | the page's cards match the slate, the pin and the ledger — an approved release whose slug is not on the slate fails |
 | `test:cards` | an approved release off the slate is refused, a staged one is not, and the checked-in page still passes |
 | `test:published` | an approved build, its assets and the Bridge config beside it resolve under `/one-coin-studios/` **and** at `/` for a custom domain, and `ads.txt` stays absent (synthetic approval in a temp copy) |
+| `test:embeds` | a Playgama Partners embed URL is framed verbatim — every query parameter kept — only when it is https with a non-empty `clid`, and the frame allows autoplay/fullscreen/gamepad with no `sandbox` |
 | `test:origin` | the deploy's rewrite of `https://example.com` to the real Pages origin replaces every canonical, OG, JSON-LD, `sitemap.xml` and `robots.txt` URL, refuses a placeholder it missed, and is idempotent (temp fixture + a copy of `dist/`) |
 | `check:monetization` | Playgama ads can run: the channel id is well formed, or reported off while it is empty (no domain or `ads.txt` is needed) |
 | `check:size` | `dist/` fits the fixed 25 MB budget (`--release` enforces the same number first) |

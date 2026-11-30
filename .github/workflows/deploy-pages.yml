@@ -277,6 +277,13 @@ jobs:
       - name: Test the published-origin rewrite
         run: bun run test:origin
 
+      # Playgama's Partners embed URL carries the clid that earns the commission.
+      # The play page frames it verbatim, only when it is https with a clid, and
+      # never sandboxes the frame. This is a fixture over that rule, so a tidy-up
+      # that reorders a parameter or drops the clid fails here, not in earnings.
+      - name: Test the Playgama Partners embed rule
+        run: bun run test:embeds
+
       # dist/ is what a player downloads, game builds included: a careless commit
       # to public/ shows up as page weight, so it fails the build here instead.
       - name: Check deploy size budget

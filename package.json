@@ -29,7 +29,8 @@
     "check:size": "bun scripts/check-size.ts",
     "check:all": "bun scripts/check-all.ts",
     "test:published": "bun scripts/test-published-build.ts",
-    "test:origin": "bun scripts/test-origin-rewrite.ts"
+    "test:origin": "bun scripts/test-origin-rewrite.ts",
+    "test:embeds": "bun scripts/test-partners-embeds.ts"
   },
   "type": "module"
 }

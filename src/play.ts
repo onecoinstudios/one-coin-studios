@@ -1,5 +1,6 @@
 import "./styles.css";
 import { CLID, GAMES, stagedBuild } from "./games";
+import { EMBED_ALLOW, partnersEmbed } from "./partners";
 
 const AD_SDK = "https://playgama.com/ads/common.v0.2.js";
 const WRAP_HOST = "https://playgama.com/platform-sdk/wrap-host.v1.js";
@@ -27,10 +28,16 @@ if (game && titleEl) {
   document.documentElement.dataset.game = game.slug;
 }
 
+const embed = game ? partnersEmbed(game.slug) : null;
+
 if (!game) {
   // No game in the URL: send people to the slate rather than an empty stage.
   if (metaEl) metaEl.textContent = "Pick a game from the studio page.";
   location.replace("../#games");
+} else if (embed) {
+  // Playgama's Partners embed is the default: the game stays on Playgama's
+  // servers, so its ads and attribution run there, and no build is self-hosted.
+  mountEmbed(embed, game.slug);
 } else {
   // GAMES only carries an approved release. The dev server may also serve the
   // newest staged one, so the wrapper lane can be worked on before Playgama
@@ -49,6 +56,23 @@ if (!game) {
     if (pin.version) document.documentElement.dataset.build = pin.version;
     mountGame(pin.url, game.slug, pin.version, pin.staged);
   }
+}
+
+function mountEmbed(url: string, gameId: string): void {
+  const frame = document.createElement("iframe");
+  frame.id = "game-iframe";
+  frame.className = "game-frame";
+  // Verbatim: the clid and every other query parameter stay as Playgama issued
+  // them, so the session is attributed and the embed keeps working.
+  frame.src = url;
+  frame.title = `${gameId} — Playgama`;
+  frame.allow = EMBED_ALLOW;
+  frame.allowFullscreen = true;
+  // No sandbox attribute on purpose: Playgama's ads need scripts, same-origin
+  // access and popups, and a sandbox that is one token short quietly kills them.
+  frame.dataset.source = "partners";
+  document.documentElement.dataset.source = "partners";
+  stage?.appendChild(frame);
 }
 
 function mountGame(buildUrl: string, gameId: string, version: string, isStaged: boolean): void {
