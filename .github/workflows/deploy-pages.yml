@@ -102,6 +102,18 @@ jobs:
       - name: Test the revenue gate refuses broken ads
         run: bun run test:runtime
 
+      # The gate drives the archive as qa_tool, which is a real platform but not
+      # the one the site uses. On the site the page mounts the approved build in
+      # an iframe with ?platform_id=standalone and initialises the Playgama wrap
+      # host with the channel id, the game id and the frame's origin — the only
+      # path that pays, and one no check covered. Dropping the parameter hangs
+      # every game on initialize(); the wrong origin or channel id leaves it
+      # playable and unpaid. This builds the site with a channel id, stubs the
+      # two Playgama scripts and asserts that contract in headless Chrome. It
+      # skips, rather than fails, when the runner has no browser.
+      - name: Test the play page hands games to the ads host
+        run: bun run test:play-ads
+
       # The first deploy is allowed through a dated window in
       # monetization-bootstrap.json, so the window is the one place a red
       # monetization state may deploy. Its fixture runs the real check against a

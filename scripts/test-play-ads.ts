@@ -1,0 +1,506 @@
+#!/usr/bin/env bun
+/**
+ * test:play-ads — the page that earns has to hand the game to the ad host.
+ *
+ * The runtime gate proves an archive runs as qa_tool in isolation. The site's
+ * earning path is different and lives entirely in src/play.ts: the approved
+ * build is mounted in an iframe, the frame's URL carries
+ * `?platform_id=standalone` so the in-game Bridge looks for a wrap host instead
+ * of falling back to mock, and once the Playgama ads SDK and wrap host have
+ * loaded, the host is initialised with the channel id, the game id and the
+ * frame's own origin. Every part of that is one refactor away, and each failure
+ * is silent in a different way: drop the query parameter and every game hangs
+ * on initialize(); pass the wrong origin and the host refuses the frame; lose
+ * the channel id from init and the ads are not attributed, so not paid.
+ * check:monetization proves a channel id is set; nothing proved the page uses
+ * it, and the runtime gate cannot see this lane at all because qa_tool is the
+ * game's platform there, not a wrap host.
+ *
+ * So this builds the real site with a channel id and an approved release, then
+ * loads the built play page in headless Chrome. The two Playgama scripts are
+ * served by the fixture — the page has to ask playgama.com for them, in order,
+ * and nothing here depends on the network — and the stub wrap host records the
+ * config it was initialised with. The assertions are that contract: the frame
+ * points at the approved build with platform_id=standalone, the ads SDK loads
+ * before the wrap host, and init receives this channel, this game and this
+ * frame's origin. The build happens in a temp copy, so the checkout, its ledger
+ * and its CLID are never touched.
+ *
+ * Chrome is what runs the page, so the fixture skips — exit 0 and a line saying
+ * so — when no browser is found, like test:runtime. The build is not skipped:
+ * a site that cannot produce dist/play/index.html fails here.
+ *
+ * Exits 0 when every assertion passes, 1 when one fails, 2 on bad usage.
+ */
+import {
+  cpSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+
+import { Cdp, findBrowser, readDevtoolsUrl } from "./lib/runtime-gate.ts";
+
+function usage(): void {
+  console.log(
+    [
+      "Usage",
+      "  bun run test:play-ads",
+      "",
+      "  Builds the site in a throwaway copy with a channel id and an approved",
+      "  release, serves dist/ and loads the play page in headless Chrome with the",
+      "  Playgama scripts stubbed. Proves the game frame carries",
+      "  platform_id=standalone, that the ads SDK loads before the wrap host, and",
+      "  that the host is initialised with that channel id, game id and the",
+      "  frame's origin — the lane the runtime gate cannot see.",
+      "  Skips, exit 0, when there is no Chrome or Chromium to run the page in.",
+      "",
+      "Exits 0 when every assertion passes, 1 when one fails, 2 on bad usage.",
+    ].join("\n"),
+  );
+}
+
+if (process.argv.includes("--help") || process.argv.includes("-h")) {
+  usage();
+  process.exit(0);
+}
+
+const unknownOption = process.argv.slice(2).find((arg) => arg.startsWith("-"));
+if (unknownOption) {
+  console.error(`Unknown option ${unknownOption}`);
+  process.exit(2);
+}
+
+const repoRoot = resolve(import.meta.dir, "..");
+
+/** The slate entry the fixture publishes; any real game would do as well. */
+const GAME = "test-build";
+/** The channel the fixture writes into src/games.ts, and the one init must see. */
+const CHANNEL = "one-coin-studio-channel";
+/** How long the page gets to mount, load both scripts and initialise the host. */
+const READY_TIMEOUT_MS = 20000;
+
+let failures = 0;
+let assertions = 0;
+
+function report(name: string, ok: boolean, detail = ""): void {
+  assertions += 1;
+  console.log(`${ok ? "PASS" : "FAIL"}  ${name}`);
+  if (ok) return;
+  failures += 1;
+  for (const line of detail.trim().split("\n").slice(-10)) {
+    if (line.trim()) console.log(`      ${line}`);
+  }
+}
+
+/* ------------------------------- fixtures ------------------------------ */
+
+/**
+ * The ads SDK stand-in. All it has to do is announce itself so the test can
+ * prove the page loads it, and in which order.
+ */
+const ADS_STUB = `window.__fixtureScripts = (window.__fixtureScripts || []).concat("ads");`;
+
+/**
+ * The wrap host stand-in. It records exactly what src/play.ts passes, then hands
+ * back a marked object so the page's own `window.PLAYGAMA_WRAP_HOST` assignment
+ * is observable too.
+ */
+const HOST_STUB = `window.__fixtureScripts = (window.__fixtureScripts || []).concat("host");
+window.PlaygamaWrapHost = {
+  init: function (config) {
+    window.__wrapInit = {
+      clid: config.clid,
+      gameId: config.gameId,
+      allowedGameOrigin: config.allowedGameOrigin,
+      frameId: config.gameFrame ? config.gameFrame.id : null,
+      frameSrc: config.gameFrame ? config.gameFrame.src : null
+    };
+    return { __fixture: true };
+  }
+};`;
+
+/** What to answer a playgama.com request with. Unknown paths get an empty file. */
+function stubFor(url: string): string {
+  if (url.includes("/ads/")) return ADS_STUB;
+  if (url.includes("wrap-host")) return HOST_STUB;
+  return "";
+}
+
+/** Everything the play page did, read back in one evaluation. */
+const STATE = `JSON.stringify((function () {
+  var frame = document.getElementById("game-iframe");
+  var empty = document.querySelector("[data-empty]");
+  return {
+    frame: frame
+      ? { src: frame.src, id: frame.id, build: frame.dataset.build, staged: frame.dataset.staged }
+      : null,
+    init: window.__wrapInit || null,
+    initReturned: Boolean(window.PLAYGAMA_WRAP_HOST && window.PLAYGAMA_WRAP_HOST.__fixture),
+    scripts: window.__fixtureScripts || [],
+    emptyHidden: Boolean(empty && empty.hasAttribute("hidden")),
+    origin: location.origin
+  };
+})())`;
+
+type PlayState = {
+  frame: { src: string; id: string; build: string; staged: string } | null;
+  init: {
+    clid?: string;
+    gameId?: string;
+    allowedGameOrigin?: string;
+    frameId?: string | null;
+    frameSrc?: string | null;
+  } | null;
+  initReturned: boolean;
+  scripts: string[];
+  emptyHidden: boolean;
+  origin: string;
+};
+
+const browser = findBrowser();
+if (!browser) {
+  console.log(
+    "\nSKIP  test:play-ads — no Chrome or Chromium found, and the play page needs one to run in.\n",
+  );
+  process.exit(0);
+}
+
+/** The newest build of the fixture game that is actually in the repo. */
+function newestBuild(): string | null {
+  const root = join(repoRoot, "public", "builds", GAME);
+  if (!existsSync(root)) return null;
+  const versions = readdirSync(root)
+    .filter(
+      (version) =>
+        existsSync(join(root, version, "index.html")) &&
+        existsSync(join(root, version, "playgama-bridge-config.json")),
+    )
+    .sort((a, b) => {
+      const left = a.split(".").map(Number);
+      const right = b.split(".").map(Number);
+      for (let i = 0; i < Math.max(left.length, right.length); i += 1) {
+        const diff = (left[i] ?? 0) - (right[i] ?? 0);
+        if (diff !== 0) return diff;
+      }
+      return 0;
+    });
+  return versions.at(-1) ?? null;
+}
+
+const version = newestBuild();
+if (!version) {
+  console.error(
+    `\nNo build of ${GAME} under public/builds — the fixture needs one approved build to serve.\n`,
+  );
+  process.exit(1);
+}
+
+const tmp = mkdtempSync(join(tmpdir(), "play-ads-"));
+const dist = join(tmp, "dist");
+
+let server: ReturnType<typeof Bun.serve> | null = null;
+let proc: ReturnType<typeof Bun.spawn> | null = null;
+let cdp: Cdp | null = null;
+
+try {
+  // The site, not a copy of one page: the play page imports the real slate and
+  // reads the real ledger at build time, so both have to come along.
+  cpSync(join(repoRoot, "src"), join(tmp, "src"), { recursive: true });
+  cpSync(join(repoRoot, "play"), join(tmp, "play"), { recursive: true });
+  cpSync(join(repoRoot, "public"), join(tmp, "public"), { recursive: true });
+  cpSync(join(repoRoot, "index.html"), join(tmp, "index.html"));
+  cpSync(join(repoRoot, "vite.config.ts"), join(tmp, "vite.config.ts"));
+  // Vite builds with the repo's own toolchain, not an installed copy of one.
+  symlinkSync(join(repoRoot, "node_modules"), join(tmp, "node_modules"), "dir");
+
+  // The channel id, written the way a studio writes it, into the build's copy.
+  const games = readFileSync(join(repoRoot, "src", "games.ts"), "utf8").replace(
+    /^export const CLID = .*;$/m,
+    `export const CLID = "${CHANNEL}";`,
+  );
+  if (!games.includes(`export const CLID = "${CHANNEL}";`)) {
+    console.error(`\nCould not find the CLID line in src/games.ts to set for the fixture.\n`);
+    process.exit(1);
+  }
+  writeFileSync(join(tmp, "src", "games.ts"), games);
+
+  // An approval on that exact build, so GAMES resolves it and the page mounts a
+  // frame instead of the "not public yet" state. Nothing checks the digest here;
+  // check:builds owns that.
+  const ledger = {
+    games: [
+      {
+        slug: GAME,
+        active: version,
+        releases: [
+          {
+            version,
+            releasedAt: "2026-01-01",
+            digest: "sha256:fixture",
+            archive: `builds/${GAME}-${version}.zip`,
+            archiveSha256: "sha256:fixture",
+            files: 0,
+            bytes: 0,
+            approval: { date: "2026-01-01", reference: "play-ads fixture" },
+          },
+        ],
+      },
+    ],
+  };
+  writeFileSync(join(tmp, "releases.json"), `${JSON.stringify(ledger, null, 2)}\n`);
+
+  const vite = join(repoRoot, "node_modules", ".bin", "vite");
+  if (!existsSync(vite)) {
+    console.error(`\nNo vite at ${vite} — run bun install first.\n`);
+    process.exit(1);
+  }
+
+  console.log(`\nThe play page's ads lane  ${tmp}\n`);
+
+  const build = Bun.spawnSync([vite, "build", "--logLevel", "warn"], {
+    cwd: tmp,
+    env: { ...process.env, NO_COLOR: "1" },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const buildOut = `${build.stdout.toString()}${build.stderr.toString()}`.trim();
+  const pageExists = existsSync(join(dist, "play", "index.html"));
+  report(`the site builds the play page (${GAME} ${version})`, build.exitCode === 0 && pageExists, buildOut);
+  if (!pageExists) {
+    console.log(`\nThe site did not build, so the play page could not be loaded.\n`);
+    process.exit(1);
+  }
+
+  // Serve exactly what Pages would upload.
+  server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      const url = new URL(request.url);
+      let path = decodeURIComponent(url.pathname);
+      if (path.endsWith("/")) path += "index.html";
+      const file = join(dist, path);
+      if (!file.startsWith(dist)) return new Response("forbidden", { status: 403 });
+      const handle = Bun.file(file);
+      if (!(await handle.exists())) return new Response("not found", { status: 404 });
+      return new Response(handle, { headers: { "content-type": handle.type || "application/octet-stream" } });
+    },
+  });
+  const origin = `http://127.0.0.1:${server.port}`;
+
+  proc = Bun.spawn(
+    [
+      browser,
+      "--headless=new",
+      "--no-sandbox",
+      "--disable-gpu",
+      "--disable-dev-shm-usage",
+      "--no-first-run",
+      "--no-default-browser-check",
+      "--disable-extensions",
+      "--mute-audio",
+      `--user-data-dir=${join(tmp, ".profile")}`,
+      "--remote-debugging-port=0",
+      "about:blank",
+    ],
+    { stdout: "ignore", stderr: "pipe" },
+  );
+
+  const wsUrl = await readDevtoolsUrl(proc.stderr as ReadableStream<Uint8Array>, Date.now() + 15000);
+  if (!wsUrl) {
+    report("the browser exposes a DevTools endpoint", false, "no ws:// line from Chrome");
+    process.exit(1);
+  }
+
+  cdp = await Cdp.connect(wsUrl);
+  const created = await cdp.send("Target.createTarget", { url: "about:blank" });
+  const attached = await cdp.send("Target.attachToTarget", {
+    targetId: created.targetId,
+    flatten: true,
+  });
+  const sessionId = attached.sessionId as string;
+
+  /** Playgama URLs the page asked for, in request order. */
+  const requested: string[] = [];
+  const unexpected: string[] = [];
+  const consoleErrors: string[] = [];
+
+  cdp.onMessage((message) => {
+    if (message.sessionId !== sessionId) return;
+
+    if (message.method === "Fetch.requestPaused") {
+      const params = (message.params ?? {}) as Record<string, unknown>;
+      const requestId = String(params.requestId);
+      const url = String(((params.request as Record<string, unknown>) ?? {}).url ?? "");
+      requested.push(url);
+      const body = stubFor(url);
+      if (body === "" && !url.includes("/ads/") && !url.includes("wrap-host")) unexpected.push(url);
+      cdp
+        ?.send(
+          "Fetch.fulfillRequest",
+          {
+            requestId,
+            responseCode: 200,
+            responseHeaders: [
+              { name: "content-type", value: "text/javascript; charset=utf-8" },
+              { name: "cache-control", value: "no-store" },
+            ],
+            body: Buffer.from(body).toString("base64"),
+          },
+          sessionId,
+        )
+        .catch((error: Error) => unexpected.push(`fulfill ${url}: ${error.message}`));
+      return;
+    }
+
+    if (message.method === "Runtime.consoleAPICalled") {
+      const params = (message.params ?? {}) as Record<string, unknown>;
+      if (params.type !== "error") return;
+      const args = Array.isArray(params.args) ? params.args : [];
+      const text = args
+        .map((arg) => {
+          const entry = (arg ?? {}) as Record<string, unknown>;
+          return String(entry.value ?? entry.description ?? "");
+        })
+        .join(" ");
+      if (text) consoleErrors.push(text);
+    }
+  });
+
+  await cdp.send("Page.enable", {}, sessionId);
+  await cdp.send("Runtime.enable", {}, sessionId);
+  await cdp.send("Network.enable", {}, sessionId);
+  // The page's fonts are third-party and irrelevant here; block them so the run
+  // is identical offline and nothing decides to wait on the network.
+  await cdp.send(
+    "Network.setBlockedURLs",
+    { urls: ["*fonts.googleapis.com*", "*fonts.gstatic.com*"] },
+    sessionId,
+  );
+  // Only Playgama's two scripts are intercepted: the page must request them
+  // itself, from the URLs src/play.ts names.
+  await cdp.send(
+    "Fetch.enable",
+    { patterns: [{ urlPattern: "https://playgama.com/*" }] },
+    sessionId,
+  );
+
+  const evaluate = async (expression: string): Promise<unknown> => {
+    const evaluated = await cdp?.send(
+      "Runtime.evaluate",
+      { expression, returnByValue: true },
+      sessionId,
+    );
+    const value = (evaluated?.result as Record<string, unknown> | undefined)?.value;
+    if (typeof value !== "string") return null;
+    try {
+      return JSON.parse(value);
+    } catch {
+      return null;
+    }
+  };
+
+  await cdp.send("Page.navigate", { url: `${origin}/play/?game=${GAME}` }, sessionId);
+
+  const navigatedAt = Date.now();
+  let state: PlayState | null = null;
+  while (Date.now() < navigatedAt + READY_TIMEOUT_MS) {
+    state = (await evaluate(STATE)) as PlayState | null;
+    if (state?.init) break;
+    // No frame and a page that is not going to grow one: stop waiting.
+    if (state && !state.frame && Date.now() - navigatedAt > 6000) break;
+    await Bun.sleep(120);
+  }
+
+  let frameUrl: URL | null = null;
+  try {
+    frameUrl = state?.frame ? new URL(state.frame.src) : null;
+  } catch {
+    frameUrl = null;
+  }
+
+  const them = () =>
+    [
+      `state  ${JSON.stringify(state)}`,
+      `asked  ${requested.join(", ") || "nothing"}`,
+      unexpected.length > 0 ? `unexpected  ${unexpected.join(", ")}` : "",
+      consoleErrors.length > 0 ? `console  ${consoleErrors.slice(-4).join(" | ")}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n");
+
+  report(
+    "the play page mounts the approved build",
+    Boolean(frameUrl) &&
+      frameUrl?.pathname === `/builds/${GAME}/${version}/index.html` &&
+      state?.frame?.id === "game-iframe",
+    them(),
+  );
+  report(
+    "the frame asks Bridge for the standalone platform",
+    frameUrl?.searchParams.get("platform_id") === "standalone",
+    them(),
+  );
+  report(
+    "the frame is the pinned release, not a staged build",
+    state?.frame?.staged === "false" && state?.frame?.build === version,
+    them(),
+  );
+  report(
+    "the ads SDK loads before the wrap host",
+    state?.scripts.join(" → ") === "ads → host",
+    them(),
+  );
+  report("the wrap host is initialised", Boolean(state?.init), them());
+  report("init carries this page's channel id", state?.init?.clid === CHANNEL, them());
+  report("init carries the game id", state?.init?.gameId === GAME, them());
+  report(
+    "init allows the frame's own origin",
+    state?.init?.allowedGameOrigin === frameUrl?.origin && frameUrl?.origin === origin,
+    them(),
+  );
+  report(
+    "init is handed the frame it will wrap",
+    state?.init?.frameId === "game-iframe" && state?.init?.frameSrc === state?.frame?.src,
+    them(),
+  );
+  report("the page keeps the handle init returned", Boolean(state?.initReturned), them());
+  report(
+    "the ads path did not fall back",
+    !consoleErrors.some((line) => line.includes("Playgama ads unavailable")),
+    them(),
+  );
+  report("the play page does not show the not-public state", Boolean(state?.emptyHidden), them());
+} finally {
+  try {
+    cdp?.close();
+  } catch {
+    /* ignore */
+  }
+  try {
+    proc?.kill();
+  } catch {
+    /* ignore */
+  }
+  try {
+    server?.stop(true);
+  } catch {
+    /* ignore */
+  }
+  rmSync(tmp, { recursive: true, force: true });
+}
+
+if (failures === 0) {
+  console.log(`\nThe play page hands the game to the ads host — ${assertions} assertions\n`);
+  process.exit(0);
+}
+
+console.log(`\nThe play page can lose its ads without a red build — ${failures} of ${assertions} assertions\n`);
+process.exit(1);

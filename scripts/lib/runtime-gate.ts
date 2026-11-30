@@ -364,7 +364,12 @@ export function findBrowser(): string | null {
 
 type Json = Record<string, unknown>;
 
-class Cdp {
+/**
+ * The DevTools client the gate drives its browser through. Exported so the
+ * fixtures that need to load a page (test:play-ads) use the same one the gate
+ * does, rather than a second copy that can drift from it.
+ */
+export class Cdp {
   private nextId = 1;
   private pending = new Map<number, { resolve: (value: Json) => void; reject: (error: Error) => void }>();
   private listeners: Array<(message: Json) => void> = [];
@@ -893,7 +898,7 @@ export async function gateArchive(archivePath: string, options: GateOptions = {}
 }
 
 /** Reads the "DevTools listening on ws://..." line Chrome prints to stderr. */
-async function readDevtoolsUrl(
+export async function readDevtoolsUrl(
   stream: ReadableStream<Uint8Array>,
   deadline: number,
 ): Promise<string | null> {

@@ -21,6 +21,7 @@
     "test:approval": "bun scripts/test-approval-gate.ts",
     "test:gate-cache": "bun scripts/test-gate-cache.ts",
     "test:runtime": "bun scripts/test-runtime-gate.ts",
+    "test:play-ads": "bun scripts/test-play-ads.ts",
     "test:bootstrap": "bun scripts/test-bootstrap-window.ts",
     "test:help": "bun scripts/test-help.ts",
     "check:size": "bun scripts/check-size.ts",

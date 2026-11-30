@@ -6,7 +6,7 @@
  *
  * Every guard in this factory is its own command, and CI runs them one after
  * another (see .github/workflows/deploy-pages.yml). Running them by hand means
- * remembering ten names and the order, which is exactly what gets skipped at
+ * remembering eleven names and the order, which is exactly what gets skipped at
  * the end of a long session — and then a mistyped slug or a build that no longer
  * matches its recorded digest is discovered by the push, after the commit exists.
  *
@@ -16,6 +16,7 @@
  *   test:approval     an unapproved build cannot reach dist/
  *   test:gate-cache   a skipped browser pass is keyed on the build and the gate
  *   test:runtime      a build whose ads cannot complete never passes the gate
+ *   test:play-ads     the built play page hands the game to the ads wrap host
  *   test:bootstrap    the first-deploy window closes on its own
  *   test:help         every command still answers --help and refuses what it does not know
  *   check:builds      every released build still matches its recorded digest
@@ -48,6 +49,10 @@ const CHAIN: Step[] = [
   { script: "test:approval", what: "an unapproved build cannot reach dist/" },
   { script: "test:gate-cache", what: "a skipped browser pass is keyed on the build and the gate" },
   { script: "test:runtime", what: "a build whose interstitial or rewarded ad cannot complete is refused" },
+  {
+    script: "test:play-ads",
+    what: "the built play page gives the game platform_id=standalone and the ads host the channel id, game id and frame origin",
+  },
   { script: "test:bootstrap", what: "the first-deploy window closes on its own" },
   { script: "test:help", what: "every command still answers --help and refuses bad options" },
   { script: "check:builds", what: "released builds still match their recorded digests" },
@@ -73,7 +78,7 @@ function usage(): void {
       bold("Usage"),
       "  bun run check:all",
       "",
-      "  Runs the ten verification steps a push would run, in the same order,",
+      "  Runs the eleven verification steps a push would run, in the same order,",
       "  and stops at the first one that fails.",
       "  check:size is skipped when there is no dist/ to measure.",
       "",
