@@ -26,6 +26,13 @@
  * frame's origin. The build happens in a temp copy, so the checkout, its ledger
  * and its CLID are never touched.
  *
+ * The second half is the failure that lane otherwise hides. The frame is put up
+ * with platform_id=standalone before either script loads, so when the wrap host
+ * never arrives — an ad blocker, an offline phone, a bad deploy — Bridge waits
+ * on initialize() and the player gets a game that never starts. The fixture
+ * then answers the wrap host with a network error and proves the page reloads
+ * the same build as a plain frame, where the game does reach "playing".
+ *
  * Chrome is what runs the page, so the fixture skips — exit 0 and a line saying
  * so — when no browser is found, like test:runtime. The build is not skipped:
  * a site that cannot produce dist/play/index.html fails here.
@@ -58,7 +65,8 @@ function usage(): void {
       "  Playgama scripts stubbed. Proves the game frame carries",
       "  platform_id=standalone, that the ads SDK loads before the wrap host, and",
       "  that the host is initialised with that channel id, game id and the",
-      "  frame's origin — the lane the runtime gate cannot see.",
+      "  frame's origin — the lane the runtime gate cannot see. It then fails the",
+      "  wrap host and proves the game still mounts and reaches play.",
       "  Skips, exit 0, when there is no Chrome or Chromium to run the page in.",
       "",
       "Exits 0 when every assertion passes, 1 when one fails, 2 on bad usage.",
@@ -144,6 +152,16 @@ const STATE = `JSON.stringify((function () {
     init: window.__wrapInit || null,
     initReturned: Boolean(window.PLAYGAMA_WRAP_HOST && window.PLAYGAMA_WRAP_HOST.__fixture),
     scripts: window.__fixtureScripts || [],
+    ads: document.documentElement.dataset.ads || null,
+    game: (function () {
+      try {
+        var doc = frame && frame.contentWindow ? frame.contentWindow.document : null;
+        var state = doc ? doc.getElementById("state") : null;
+        return state ? state.textContent : null;
+      } catch (error) {
+        return "unreadable";
+      }
+    })(),
     emptyHidden: Boolean(empty && empty.hasAttribute("hidden")),
     origin: location.origin
   };
@@ -160,6 +178,10 @@ type PlayState = {
   } | null;
   initReturned: boolean;
   scripts: string[];
+  /** The page's own marker for the ads lane: "on" after init, "off" after fallback. */
+  ads: string | null;
+  /** The fixture game's own status text, read from inside the frame: "playing" once ready. */
+  game: string | null;
   emptyHidden: boolean;
   origin: string;
 };
@@ -331,6 +353,8 @@ try {
   const requested: string[] = [];
   const unexpected: string[] = [];
   const consoleErrors: string[] = [];
+  /** Set for the second pass: the wrap host answers with a network error. */
+  let failHost = false;
 
   cdp.onMessage((message) => {
     if (message.sessionId !== sessionId) return;
@@ -340,6 +364,12 @@ try {
       const requestId = String(params.requestId);
       const url = String(((params.request as Record<string, unknown>) ?? {}).url ?? "");
       requested.push(url);
+      if (failHost && url.includes("wrap-host")) {
+        cdp
+          ?.send("Fetch.failRequest", { requestId, errorReason: "Failed" }, sessionId)
+          .catch((error: Error) => unexpected.push(`fail ${url}: ${error.message}`));
+        return;
+      }
       const body = stubFor(url);
       if (body === "" && !url.includes("/ads/") && !url.includes("wrap-host")) unexpected.push(url);
       cdp
@@ -478,6 +508,70 @@ try {
     them(),
   );
   report("the play page does not show the not-public state", Boolean(state?.emptyHidden), them());
+
+  // ------------------------- the host never arrives ----------------------
+  // platform_id=standalone is already on the frame before either script loads,
+  // so a wrap host that never answers is the difference between "ads off" and
+  // "game never starts". Fail its request and watch the page recover.
+  failHost = true;
+  requested.length = 0;
+  consoleErrors.length = 0;
+
+  await cdp.send("Page.navigate", { url: `${origin}/play/?game=${GAME}` }, sessionId);
+
+  const fallbackAt = Date.now();
+  let fallback: PlayState | null = null;
+  while (Date.now() < fallbackAt + READY_TIMEOUT_MS) {
+    fallback = (await evaluate(STATE)) as PlayState | null;
+    if (fallback?.frame && fallback.ads === "off" && fallback.game === "playing") break;
+    await Bun.sleep(150);
+  }
+
+  let fallbackUrl: URL | null = null;
+  try {
+    fallbackUrl = fallback?.frame ? new URL(fallback.frame.src) : null;
+  } catch {
+    fallbackUrl = null;
+  }
+
+  const recovery = () =>
+    [
+      `state  ${JSON.stringify(fallback)}`,
+      `asked  ${requested.join(", ") || "nothing"}`,
+      unexpected.length > 0 ? `unexpected  ${unexpected.join(", ")}` : "",
+      consoleErrors.length > 0 ? `console  ${consoleErrors.slice(-4).join(" | ")}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n");
+
+  report(
+    "a failed wrap host keeps the game mounted on the same build",
+    Boolean(fallbackUrl) &&
+      fallbackUrl?.pathname === `/builds/${GAME}/${version}/index.html` &&
+      fallback?.frame?.id === "game-iframe",
+    recovery(),
+  );
+  report(
+    "the fallback frame drops platform_id so Bridge can boot",
+    Boolean(fallbackUrl) && !fallbackUrl?.searchParams.has("platform_id"),
+    recovery(),
+  );
+  report(
+    "the wrap host is never initialised in the fallback",
+    fallback !== null && fallback.init === null && fallback.initReturned === false,
+    recovery(),
+  );
+  report("the page marks ads off", fallback?.ads === "off", recovery());
+  report(
+    "the game itself reaches playable, not just a frame",
+    fallback?.game === "playing",
+    recovery(),
+  );
+  report(
+    "the failed host is reported rather than swallowed",
+    consoleErrors.some((line) => line.includes("Playgama ads unavailable")),
+    recovery(),
+  );
 } finally {
   try {
     cdp?.close();
@@ -498,9 +592,11 @@ try {
 }
 
 if (failures === 0) {
-  console.log(`\nThe play page hands the game to the ads host — ${assertions} assertions\n`);
+  console.log(
+    `\nThe play page hands the game to the ads host, and still plays without it — ${assertions} assertions\n`,
+  );
   process.exit(0);
 }
 
-console.log(`\nThe play page can lose its ads without a red build — ${failures} of ${assertions} assertions\n`);
+console.log(`\nThe play page's ads lane broke — ${failures} of ${assertions} assertions\n`);
 process.exit(1);

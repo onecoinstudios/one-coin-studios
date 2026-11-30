@@ -83,10 +83,16 @@ function mountGame(buildUrl: string, gameId: string, version: string, isStaged: 
   stage?.appendChild(frame);
 
   if (!CLID) return; // No channel yet: playable, ads off, no third-party scripts.
-  void startAds(frame, gameId);
+  // The frame is already up with platform_id=standalone, so an ads failure has
+  // to be recoverable: the URL it was mounted from is the way back.
+  void startAds(frame, gameId, pinned);
 }
 
-async function startAds(frame: HTMLIFrameElement, gameId: string): Promise<void> {
+async function startAds(
+  frame: HTMLIFrameElement,
+  gameId: string,
+  playable: string,
+): Promise<void> {
   try {
     // Order matters: the ads SDK must exist before the wrap host loads.
     await loadScript(AD_SDK);
@@ -101,10 +107,25 @@ async function startAds(frame: HTMLIFrameElement, gameId: string): Promise<void>
       gameId,
       allowedGameOrigin: new URL(frame.src).origin,
     });
+    document.documentElement.dataset.ads = "on";
   } catch (error) {
-    // The game stays playable; it just runs without ads.
+    // The frame was started with platform_id=standalone, which asks Bridge to
+    // talk to a wrap host — and nothing is answering it. Bridge waits on
+    // initialize() instead of falling back to its mock platform, so the player
+    // gets a game that never starts: a blocked playgama.com, an offline phone
+    // or a bad deploy would look like a broken game, not a missed ad. Reloading
+    // the frame without the parameter is the way back: Bridge boots on its mock
+    // platform and the build plays, just without ads.
     console.error("Playgama ads unavailable:", error);
+    playWithoutAds(frame, playable);
   }
+}
+
+/** Put the same build back on screen as a plain frame, so Bridge can boot. */
+function playWithoutAds(frame: HTMLIFrameElement, playable: string): void {
+  document.documentElement.dataset.ads = "off";
+  frame.dataset.ads = "off";
+  if (frame.src !== new URL(playable, location.href).href) frame.src = playable;
 }
 
 function loadScript(src: string): Promise<void> {

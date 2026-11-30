@@ -115,7 +115,10 @@ jobs:
       # every game on initialize(); the wrong origin or channel id leaves it
       # playable and unpaid. This builds the site with a channel id, stubs the
       # two Playgama scripts and asserts that contract in headless Chrome. It
-      # skips, rather than fails, when the runner has no browser.
+      # then fails the wrap host on purpose and proves the page reloads the same
+      # build as a plain frame, where the game still mounts and reaches play —
+      # the difference between a missed ad and a broken game. It skips, rather
+      # than fails, when the runner has no browser.
       - name: Test the play page hands games to the ads host
         run: bun run test:play-ads
 

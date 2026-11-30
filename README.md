@@ -115,7 +115,7 @@ bootstrap cannot become where a placeholder lives.
 | `test:approval` | a staged build cannot reach `dist/`, `--pin` or the page |
 | `test:gate-cache` | a skipped browser pass is keyed on the build and the gate |
 | `test:runtime` | a build whose interstitial or rewarded ad cannot complete on desktop or on a phone is refused (skips without a browser) |
-| `test:play-ads` | the built play page gives the game `platform_id=standalone` and the wrap host the channel id, game id and frame origin (skips without a browser) |
+| `test:play-ads` | the built play page gives the game `platform_id=standalone` and the wrap host the channel id, game id and frame origin, then falls back to a plain playable frame when the host fails (skips without a browser) |
 | `test:bootstrap` | the first-deploy window expires, caps and refuses on its own |
 | `test:help` | every command still prints `--help`/`-h` and refuses options it does not know |
 | `check:builds` | released builds still match their recorded digests |
