@@ -9,20 +9,26 @@
  * and editing it back — a demonstration that leaves nothing behind to notice
  * when the check stops working.
  *
- * So the gate gets a fixture. It builds five throwaway games around the real
+ * So the gate gets a fixture. It builds seven throwaway games around the real
  * vendored Bridge SDK: one whose ads work, one whose shipped config disables
  * interstitials, one whose config disables rewarded ads, one whose own game
- * code replaces the interstitial call, and one whose game code replaces the
- * rewarded call. The config pair are ordinary export mistakes — the Bridge
- * config offers those switches, and the SDK folds them into the support flags —
- * and either one leaves the build unable to earn from that ad type; they fail
- * on the support flag, before an ad is ever requested. The two stubs never
- * reach a support flag: they claim to be wired up, so Bridge is asked for an ad
- * and no state follows. The interstitial one is the only way the never-closed
- * branch is exercised; the rewarded one is the only way a build is refused
- * because an ad closed without paying out, which is what a placeholder where
- * the reward callback should be looks like from the player's side. Running the
- * real `package:game` over them must:
+ * code replaces the interstitial call, one whose game code replaces the
+ * rewarded call, one whose config asks for an interstitial placement the
+ * platform never declared, and one whose rewarded fallback names the same kind
+ * of unknown placement. The first config pair are ordinary export mistakes —
+ * the Bridge config offers those switches, and the SDK folds them into the
+ * support flags — and either one leaves the build unable to earn from that ad
+ * type; they fail on the support flag, before an ad is ever requested. The two
+ * stubs never reach a support flag: they claim to be wired up, so Bridge is
+ * asked for an ad and no state follows. The interstitial one is the only way
+ * the never-closed branch is exercised; the rewarded one is the only way a
+ * build is refused because an ad closed without paying out, which is what a
+ * placeholder where the reward callback should be looks like from the player's
+ * side. The unknown-placement pair is how a submitted build meets a real
+ * platform: the ad is requested, the platform refuses a placement it was not
+ * set up for, and Bridge reports the ad as failed. That is the only way the
+ * gate's two "ended in failed" branches are reached at all. Running the real
+ * `package:game` over them must:
  *
  *   - pass the working build, with both ad state sequences in the log, so the
  *     failures mean "this ad path breaks the build", not "the fixture is
@@ -56,12 +62,14 @@ function usage(): void {
       "Usage",
       "  bun run test:runtime",
       "",
-      "  Runs the real package:game over five throwaway builds — one that can",
+      "  Runs the real package:game over seven throwaway builds — one that can",
       "  show ads, one with interstitials disabled in its config, one with",
       "  rewarded ads disabled, one whose game code replaces the interstitial",
-      "  call and one whose game code replaces the rewarded call, so no ad state",
-      "  ever arrives — and proves the gate passes the first and refuses the rest",
-      "  with the reason that path produces, leaving no archive.",
+      "  call, one whose game code replaces the rewarded call, one asking for an",
+      "  interstitial placement the platform never declared and one asking the",
+      "  same of the rewarded ad — and proves the gate passes the first and",
+      "  refuses the rest with the reason that path produces, leaving no",
+      "  archive.",
       "  Skips, exit 0, when there is no Chrome or Chromium to run them in.",
       "",
       "Exits 0 when every assertion passes, 1 when one fails, 2 on bad usage.",
@@ -176,6 +184,37 @@ const CONFIG_NO_REWARDED = `{
 }
 `;
 
+/**
+ * An export whose interstitial fallback names a placement it never declared:
+ * the game asks for `level_completed_v2`, the platform was only set up for
+ * `level_completed`, so the request is refused where it lands. This is the
+ * only build that makes Bridge report an interstitial as failed rather than
+ * skipping it, never closing it or failing on a support flag.
+ */
+const CONFIG_UNKNOWN_INTERSTITIAL = `{
+  "advertisement": {
+    "interstitial": {
+      "placements": [{ "id": "level_completed" }],
+      "placementFallback": "level_completed_v2"
+    }
+  }
+}
+`;
+
+/** The same stale-placement export on the rewarded side, interstitial intact. */
+const CONFIG_UNKNOWN_REWARDED = `{
+  "advertisement": {
+    "interstitial": {
+      "placements": [{ "id": "level_completed" }]
+    },
+    "rewarded": {
+      "placements": [{ "id": "level_end" }],
+      "placementFallback": "level_end_v2"
+    }
+  }
+}
+`;
+
 type Case = {
   /** Also the build folder's name, and what the report calls it. */
   slug: string;
@@ -206,6 +245,22 @@ const CASES: Case[] = [
     config: CONFIG_OK,
     game: stubbedAd("showRewarded", "rewarded ad"),
     reason: /the rewarded ad closed without rewarding \(states: none\)/,
+  },
+  // The platform refuses the placement instead of playing it, so Bridge emits
+  // failed. Only the exact reason proves the gate read that state: falling
+  // through to another branch names a different reason and fails here.
+  {
+    slug: "unknown-interstitial-placement",
+    config: CONFIG_UNKNOWN_INTERSTITIAL,
+    reason:
+      /the interstitial ended in failed — a player would see no ad and the studio would earn nothing/,
+  },
+  // The interstitial uses its declared placement and completes, so the only
+  // thing left to fail is the rewarded ad's unknown placement.
+  {
+    slug: "unknown-rewarded-placement",
+    config: CONFIG_UNKNOWN_REWARDED,
+    reason: /the rewarded ad ended in failed — a player who watched it would get nothing/,
   },
 ];
 

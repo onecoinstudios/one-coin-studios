@@ -143,10 +143,16 @@ const FAKE_PLATFORM_ID = "qa_tool";
  * harness fault — and it plays an ad when one is requested, reporting the same
  * start/open/close states a real platform reports. Everything is recorded in
  * window.__gatePlatform so the gate can prove the request crossed the wire.
+ *
+ * It serves only the placements the build declared in its own config, which it
+ * learns from the handshake. A real platform was set up for named placements
+ * and refuses anything else, so an ad requested for an unknown placement is
+ * answered with failed rather than played — the one way a build can reach a
+ * failed ad state through the gate instead of a stub that never asks.
  */
 const PLATFORM_HOST = `<script>(function(){
   var SOURCE = "gate-platform";
-  var host = window.__gatePlatform = { id: "qa_tool", handshakes: 0, storage: {}, requests: [], errors: [], replies: 0 };
+  var host = window.__gatePlatform = { id: "qa_tool", handshakes: 0, storage: {}, requests: [], errors: [], replies: 0, rejections: 0, placements: { interstitial: [], rewarded: [] } };
 
   function post(message){
     try {
@@ -162,6 +168,25 @@ const PLATFORM_HOST = `<script>(function(){
     post({ type: "advertisement", action: action, payload: { status: status } });
   }
 
+  // Every id the build declared for an ad type, from Bridge's own handshake.
+  // An entry may carry platform-specific names as well as its id, and the
+  // platform is handed whichever one the config mapped for it, so all of them
+  // count as declared.
+  function declaredPlacements(config, type){
+    var ids = [];
+    var section = config && config.advertisement && config.advertisement[type];
+    var list = section && section.placements;
+    if (!Array.isArray(list)) return ids;
+    list.forEach(function(entry){
+      if (typeof entry === "string") { ids.push(entry); return; }
+      if (!entry || typeof entry !== "object") return;
+      Object.keys(entry).forEach(function(key){
+        if (typeof entry[key] === "string") ids.push(entry[key]);
+      });
+    });
+    return ids;
+  }
+
   window.addEventListener("message", function(event){
     var data = event.data;
     if (!data || typeof data !== "object" || data.source === SOURCE) return;
@@ -173,6 +198,9 @@ const PLATFORM_HOST = `<script>(function(){
     try {
       if (type === "platform" && action === "initialize") {
         host.handshakes += 1;
+        var config = (data.payload && data.payload.configFile && data.payload.configFile.resolvedOptions) || null;
+        host.placements.interstitial = declaredPlacements(config, "interstitial");
+        host.placements.rewarded = declaredPlacements(config, "rewarded");
         post({
           type: "platform",
           action: "initialize",
@@ -212,7 +240,14 @@ const PLATFORM_HOST = `<script>(function(){
       }
 
       if (type === "advertisement" && (action === "interstitial" || action === "reward")) {
-        host.requests.push({ action: action, placement: options.placement === undefined ? null : options.placement });
+        var placement = options.placement === undefined ? null : options.placement;
+        var declared = action === "interstitial" ? host.placements.interstitial : host.placements.rewarded;
+        host.requests.push({ action: action, placement: placement });
+        if (typeof placement === "string" && placement !== "" && declared.length > 0 && declared.indexOf(placement) < 0) {
+          host.rejections += 1;
+          ad(action, "failed");
+          return;
+        }
         if (action === "interstitial") {
           ad("interstitial", "start");
           setTimeout(function(){ ad("interstitial", "open"); }, 40);
