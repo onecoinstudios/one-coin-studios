@@ -70,7 +70,7 @@ const CHAIN: Step[] = [
   { script: "check:cards", what: "the studio page's cards match the slate and the ledger" },
   {
     script: "check:research",
-    what: "research briefs name a game on the slate and nothing under research/ can be published",
+    what: "research briefs name a game on the slate, market notes are dated and sourced, and nothing under research/ can be published",
   },
   {
     script: "test:cards",

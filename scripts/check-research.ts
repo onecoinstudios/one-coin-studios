@@ -16,6 +16,9 @@
  *
  *   - every `research/games/<slug>.md` uses a slug from the slate (`_`-prefixed
  *     templates are skipped, they are not games)
+ *   - every `research/market/` note carries a real `**Last checked:** YYYY-MM-DD`
+ *     date and a `**Source:**` that points at a link, because a platform note
+ *     without either is a rumour with a filename (`_` templates skipped)
  *   - nothing under `research/` is an HTML page the build could pick up, and
  *     nothing named research sits under `public/`, which ships verbatim
  *   - `research` is in vite.config.ts's NOT_ROUTES, which is what actually keeps
@@ -33,6 +36,7 @@ import { GAMES } from "../src/games.ts";
 
 const RESEARCH_DIR = "research";
 const GAMES_DIR = "research/games";
+const MARKET_DIR = "research/market";
 const VITE_CONFIG = "vite.config.ts";
 const PUBLIC_DIR = "public";
 
@@ -45,6 +49,18 @@ const bold = paint("1");
 
 type Problem = { where: string; detail: string };
 
+/** Every file under dir, recursively. Missing directories are empty. */
+function walkFiles(dir: string): string[] {
+  if (!existsSync(dir)) return [];
+  const files: string[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const abs = join(dir, entry.name);
+    if (entry.isDirectory()) files.push(...walkFiles(abs));
+    else if (entry.isFile()) files.push(abs);
+  }
+  return files;
+}
+
 function usage(): void {
   console.log(
     [
@@ -52,7 +68,9 @@ function usage(): void {
       "  bun run check:research",
       "",
       `  Every file in ${GAMES_DIR}/ must be named after a slug in src/games.ts's`,
-      "  slate (templates starting with _ are skipped). Nothing under research/ may",
+      `  slate (templates starting with _ are skipped). Every file in ${MARKET_DIR}/`,
+      "  must carry a real \"**Last checked:** YYYY-MM-DD\" and a \"**Source:**\" that",
+      "  points at a link. Nothing under research/ may",
       "  be an HTML page, nothing named research may sit in public/, and `research`",
       "  must stay in vite.config.ts's NOT_ROUTES so the build never makes it a route.",
       "",
@@ -101,22 +119,56 @@ function main(): number {
     }
   }
 
-  /* 2. Nothing under research/ is a page, and nothing named research ships from public/. */
+  /* 2. Every market note is dated and sourced. */
+
+  const marketProblems: Problem[] = [];
+  const marketFiles: string[] = [];
+
+  const marketDir = join(repoRoot, MARKET_DIR);
+  if (existsSync(marketDir)) {
+    for (const file of walkFiles(marketDir)) {
+      if (basename(file).startsWith("_")) continue;
+      marketFiles.push(file);
+      const where = relative(repoRoot, file);
+      const text = readFileSync(file, "utf8");
+
+      const checked = /^\s*\*\*Last checked:\*\*\s*(\d{4}-\d{2}-\d{2})\s*$/m.exec(text);
+      const date = checked?.[1] ?? "";
+      const realDate = (() => {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
+        const [year, month, day] = date.split("-").map(Number);
+        return new Date(Date.UTC(year, month - 1, day)).toISOString().slice(0, 10) === date;
+      })();
+
+      if (!checked) {
+        marketProblems.push({
+          where,
+          detail: 'no "**Last checked:** YYYY-MM-DD" line — a platform note ages, so it has to say when it was read',
+        });
+      } else if (!realDate) {
+        marketProblems.push({ where, detail: `"${date}" is not a real date — write YYYY-MM-DD` });
+      }
+
+      const source = /^\s*\*\*Source:\*\*\s*(.+)$/m.exec(text);
+      if (!source) {
+        marketProblems.push({
+          where,
+          detail: 'no "**Source:**" line — a claim about a platform needs the page it came from',
+        });
+      } else if (!/https?:\/\/\S+/.test(source[1])) {
+        marketProblems.push({
+          where,
+          detail: `the source "${source[1].trim()}" is not a link — put the URL you read it on there`,
+        });
+      }
+    }
+  }
+
+  /* 3. Nothing under research/ is a page, and nothing named research ships from public/. */
 
   const pageProblems: Problem[] = [];
 
-  const walk = (dir: string): string[] => {
-    if (!existsSync(dir)) return [];
-    const files: string[] = [];
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      const abs = join(dir, entry.name);
-      if (entry.isDirectory()) files.push(...walk(abs));
-      else if (entry.isFile()) files.push(abs);
-    }
-    return files;
-  };
-
-  const researchFiles = walk(researchDir);
+  const researchFiles = walkFiles(researchDir);
   for (const file of researchFiles) {
     const ext = extname(file).toLowerCase();
     if (ext === ".html" || ext === ".htm") {
@@ -133,7 +185,7 @@ function main(): number {
     });
   }
 
-  /* 3. The build ignores research/. */
+  /* 4. The build ignores research/. */
 
   const viteProblems: Problem[] = [];
   const viteSource = existsSync(join(repoRoot, VITE_CONFIG)) ? readFileSync(join(repoRoot, VITE_CONFIG), "utf8") : "";
@@ -158,6 +210,13 @@ function main(): number {
     for (const problem of briefProblems) console.log(`      ${problem.where}  ${dim(problem.detail)}`);
   }
 
+  if (marketProblems.length === 0) {
+    console.log(`${green("PASS")}  market notes carry a checked date and a source  ${dim(`(${marketFiles.length} note${marketFiles.length === 1 ? "" : "s"})`)}`);
+  } else {
+    console.log(`${red("FAIL")}  market notes carry a checked date and a source`);
+    for (const problem of marketProblems) console.log(`      ${problem.where}  ${dim(problem.detail)}`);
+  }
+
   if (pageProblems.length === 0) {
     console.log(`${green("PASS")}  research holds no page a build could publish  ${dim(`(${researchFiles.length} files)`)}`);
   } else {
@@ -172,7 +231,7 @@ function main(): number {
     for (const problem of viteProblems) console.log(`      ${problem.where}  ${dim(problem.detail)}`);
   }
 
-  problems.push(...briefProblems, ...pageProblems, ...viteProblems);
+  problems.push(...briefProblems, ...marketProblems, ...pageProblems, ...viteProblems);
 
   if (problems.length > 0) {
     console.log(
