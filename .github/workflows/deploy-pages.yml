@@ -54,8 +54,14 @@ jobs:
       # digest; the key moves when any build or the gate itself changes, and the
       # restore-keys prefix still brings back the verdicts for builds that did
       # not. A miss only means the browser runs, so a cold cache is safe.
+      #
+      # Restore and save are separate steps on purpose. actions/cache writes in a
+      # post-step, and a post-step does not run once the job has failed — which,
+      # until the domain and ads.txt exist, the monetization check makes every
+      # run do. Split, the save can be told to run anyway.
       - name: Restore runtime-gate results
-        uses: actions/cache@v4
+        id: gate-cache
+        uses: actions/cache/restore@v4
         with:
           path: .cache
           key: game-gate-${{ hashFiles('public/builds/**','scripts/lib/runtime-gate.ts','scripts/lib/build-ledger.ts','scripts/lib/gate-cache.ts') }}
@@ -122,6 +128,18 @@ jobs:
       # skips, rather than fails, when the runner has no browser.
       - name: Test the play page hands games to the ads host
         run: bun run test:play-ads
+
+      # Saved here, not at the end of the job: the gate steps above are what
+      # write .cache, and `always()` means a red step after them — monetization,
+      # every run until the domain is live — cannot throw the browser verdicts
+      # away and force the next push to gate cold. An exact hit means there is
+      # nothing new to store, and saving would only be refused.
+      - name: Save runtime-gate results
+        if: always() && steps.gate-cache.outputs.cache-hit != 'true' && hashFiles('.cache/gate-cache.json') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: .cache
+          key: ${{ steps.gate-cache.outputs.cache-primary-key }}
 
       # The first deploy is allowed through a dated window in
       # monetization-bootstrap.json, so the window is the one place a red
