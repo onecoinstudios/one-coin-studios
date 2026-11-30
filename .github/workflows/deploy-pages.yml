@@ -141,6 +141,14 @@ jobs:
           path: .cache
           key: ${{ steps.gate-cache.outputs.cache-primary-key }}
 
+      # The dev-only build lives in games/test-build and never reaches a release,
+      # the gate or a deploy, so this is the only place it runs: the real dev
+      # server serves play/?game=test-build, and the page has to mount that
+      # folder with Bridge on the mock platform, the game reaching play, no
+      # console errors and no playgama.com requests.
+      - name: Test the dev lane mounts its fixture
+        run: bun run test:dev
+
       # The first deploy is allowed through a dated window in
       # monetization-bootstrap.json, so the window is the one place a red
       # monetization state may deploy. Its fixture runs the real check against a
