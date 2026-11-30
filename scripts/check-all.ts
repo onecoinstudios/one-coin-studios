@@ -23,7 +23,7 @@
  *   check:builds      every released build still matches its recorded digest
  *   check:cards     the studio page's cards match the slate and the ledger
  *   test:cards      an approved release with no slate entry is refused
- *   test:published  an approved build is served intact under the Pages base path
+ *   test:published  an approved build is served intact at the project path and the root
  *   check:monetization  the deploy can earn: domain, ads.txt, channel id
  *   check:size      dist/ fits the fixed 25 MB deploy budget
  *
@@ -73,7 +73,7 @@ const CHAIN: Step[] = [
   },
   {
     script: "test:published",
-    what: "an approved build, its assets and its Bridge config resolve under the Pages base path",
+    what: "an approved build, its assets and its Bridge config resolve under both the /one-coin-studios/ path and a domain root",
   },
   {
     script: "check:monetization",

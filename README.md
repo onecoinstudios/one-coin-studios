@@ -141,7 +141,7 @@ deferrable state, so the bootstrap cannot become where a placeholder lives.
 | `check:builds` | released builds still match their recorded digests |
 | `check:cards` | the page's cards match the slate, the pin and the ledger — an approved release whose slug is not on the slate fails |
 | `test:cards` | an approved release off the slate is refused, a staged one is not, and the checked-in page still passes |
-| `test:published` | an approved build, its assets and the Bridge config beside it resolve under `/one-coin-studios/`, and `ads.txt` stays absent (synthetic approval in a temp copy) |
+| `test:published` | an approved build, its assets and the Bridge config beside it resolve under `/one-coin-studios/` **and** at `/` for a custom domain, and `ads.txt` stays absent (synthetic approval in a temp copy) |
 | `check:monetization` | the deploy can earn: domain, `ads.txt`, `CLID` |
 | `check:size` | `dist/` fits the fixed 25 MB budget (`--release` enforces the same number first) |
 

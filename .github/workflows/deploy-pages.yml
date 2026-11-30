@@ -198,9 +198,10 @@ jobs:
 
       # Nothing on main is approved, so this is the only step that ever builds a
       # dist/ with a game in it: it approves a release in a throwaway copy with a
-      # fake reference, builds under the Pages base path, serves the result and
-      # fetches the play page, the build, its assets and the Bridge config beside
-      # it. A base-path or packaging defect fails here, not after a review.
+      # fake reference, then builds and serves that dist twice — under
+      # /one-coin-studios/ and at the root, the shape a custom domain produces —
+      # fetching the play page, the build, its assets and the Bridge config beside
+      # it from each. A base-path or packaging defect fails here, not after review.
       - name: Test an approved build publishes intact
         run: bun run test:published
 

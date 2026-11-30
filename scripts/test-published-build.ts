@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 /**
- * test:published — an approved build has to survive the deploy intact.
+ * test:published — an approved build has to survive the deploy intact, in both
+ * deploy shapes.
  *
  * Every other step stops at the withhold: on `main` nothing is approved, so
  * `dist/builds/` is empty, no build has ever been served from the Pages origin,
@@ -8,12 +9,22 @@
  * path a green pipeline never exercised, and it is the path that only runs once
  * someone has already paid for a review.
  *
- * So this fixture approves a build that already exists — with a reference that
- * is obviously fake — inside a throwaway copy of the repo, builds it the way CI
- * does (BASE_PATH=/one-coin-studios/), and serves the resulting dist/ under
- * that same base path. It then fetches what a browser would:
+ * The site has two shapes, and the base path changes every asset URL inside the
+ * build:
  *
- *   - the play page, its stylesheet and its bundle
+ *   /one-coin-studios/  the project Pages address, where index.html, assets and
+ *                       builds/ all live under the repo's path
+ *   /                   a custom domain (CNAME present), where the same files
+ *                       sit at the origin root
+ *
+ * Only the first shape had ever been built, so a deploy that switched to a
+ * domain would have changed every URL with nothing to catch a mistake. This
+ * fixture approves a build that already exists — with a reference that is
+ * obviously fake — inside a throwaway copy of the repo, then builds and serves
+ * each shape the way CI does, and fetches what a browser would:
+ *
+ *   - the studio page and the play page
+ *   - the play page's stylesheet and bundle
  *   - the staged build's index.html, bridged beside its playgama-bridge-config
  *   - every script and link the build's own page declares
  *   - robots.txt, and the ads.txt that must still be absent
@@ -22,16 +33,22 @@
  * never to this repo, and the copy is deleted on the way out. No console value
  * is invented — a fake reference is the point, and it never leaves the fixture.
  *
- * Exits 0 when every published URL resolves, 1 when one does not, 2 on bad usage.
+ * Exits 0 when every published URL resolves in both shapes, 1 when one does not,
+ * 2 on bad usage.
  */
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-const BASE = "/one-coin-studios/";
 const SLUG = "lucky-nines";
 const VERSION = "1.0.0";
 const REFERENCE = "fixture-approval-not-a-playgama-record";
+
+/** The two deploy shapes, in the order the workflow can produce them. */
+const SHAPES: Array<{ base: string; label: string }> = [
+  { base: "/one-coin-studios/", label: "project Pages path" },
+  { base: "/", label: "custom domain root" },
+];
 
 function usage(): void {
   console.log(
@@ -39,10 +56,11 @@ function usage(): void {
       "Usage",
       "  bun run test:published",
       "",
-      "  Approves a build in a throwaway copy of the repo, builds and stages it as",
-      "  CI does, serves dist/ under /one-coin-studios/ and fetches the play page,",
-      "  the staged build, its assets and the bridge config beside it. The approval",
-      "  is synthetic and confined to the temp copy; nothing is written to this repo.",
+      "  Approves a build in a throwaway copy of the repo, then builds and serves it",
+      "  twice — under /one-coin-studios/ and at the root — fetching the play page,",
+      "  the staged build, its assets and the bridge config beside it from each.",
+      "  The approval is synthetic and confined to the temp copy; nothing is",
+      "  written to this repo.",
       "",
       "Exits 0 when every published URL resolves, 1 when one does not, 2 on bad usage.",
     ].join("\n"),
@@ -75,12 +93,10 @@ function report(name: string, ok: boolean, detail = ""): void {
   }
 }
 
-/** Every URL this fixture asks for, so a failure names the address. */
 type Fetched = { status: number; text: string; type: string };
 
 const tmp = mkdtempSync(join(tmpdir(), "published-build-"));
 const dist = join(tmp, "dist");
-let server: ReturnType<typeof Bun.serve> | null = null;
 
 function copyRepo(): void {
   for (const name of [
@@ -117,25 +133,25 @@ function approve(): void {
   writeFileSync(path, `${JSON.stringify(ledger, null, 2)}\n`);
 }
 
-function build(): { code: number; out: string } {
+function build(base: string): { code: number; out: string } {
   const result = Bun.spawnSync([process.execPath, "run", "build"], {
     cwd: tmp,
-    env: { ...process.env, BASE_PATH: BASE, NO_COLOR: "1" },
+    env: { ...process.env, BASE_PATH: base, NO_COLOR: "1" },
     stdout: "pipe",
     stderr: "pipe",
   });
   return { code: result.exitCode ?? 1, out: `${result.stdout.toString()}${result.stderr.toString()}`.trim() };
 }
 
-/** dist/ served the way Pages serves it: the repo sits under /one-coin-studios/. */
-function serve(): ReturnType<typeof Bun.serve> {
+/** dist/ served the way Pages serves it for one base path. */
+function serve(base: string): ReturnType<typeof Bun.serve> {
   return Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
     fetch(request) {
       const pathname = new URL(request.url).pathname;
-      if (!pathname.startsWith(BASE)) return new Response("not found", { status: 404 });
-      let relative = pathname.slice(BASE.length);
+      if (!pathname.startsWith(base)) return new Response("not found", { status: 404 });
+      let relative = pathname.slice(base.length);
       if (relative === "" || relative.endsWith("/")) relative += "index.html";
       const file = join(dist, relative);
       if (!file.startsWith(dist) || !existsSync(file) || !statSync(file).isFile()) {
@@ -146,8 +162,14 @@ function serve(): ReturnType<typeof Bun.serve> {
   });
 }
 
-async function get(pathname: string): Promise<Fetched> {
-  const response = await fetch(`http://127.0.0.1:${server?.port ?? 0}${pathname}`);
+/** src/href values a page declares, with anchors and data URLs dropped. */
+function refs(html: string): string[] {
+  const found = [...html.matchAll(/(?:src|href)="([^"]+)"/g)].map((match) => match[1]);
+  return [...new Set(found)].filter((ref) => ref && !ref.startsWith("#") && !ref.startsWith("data:") && !ref.startsWith("mailto:"));
+}
+
+async function get(origin: string, pathname: string): Promise<Fetched> {
+  const response = await fetch(`${origin}${pathname}`);
   return {
     status: response.status,
     text: await response.text(),
@@ -155,95 +177,110 @@ async function get(pathname: string): Promise<Fetched> {
   };
 }
 
-/** src/href values a page declares, with anchors and data URLs dropped. */
-function refs(html: string): string[] {
-  const found = [...html.matchAll(/(?:src|href)="([^"]+)"/g)].map((match) => match[1]);
-  return [...new Set(found)].filter((ref) => ref && !ref.startsWith("#") && !ref.startsWith("data:") && !ref.startsWith("mailto:"));
-}
+async function probe({ base, label }: { base: string; label: string }): Promise<void> {
+  const where = `[${label} ${base}]`;
 
-const buildPage = `${BASE}builds/${SLUG}/${VERSION}/index.html`;
-const configUrl = `${BASE}builds/${SLUG}/${VERSION}/playgama-bridge-config.json`;
-
-try {
-  copyRepo();
-  approve();
-
-  const built = build();
+  const built = build(base);
   report(
-    "the approved copy builds and stages",
+    `${where} the approved copy builds and stages`,
     built.code === 0 && built.out.includes(`deploy  ${SLUG}/${VERSION}`),
     built.out,
   );
 
-  const indexOnDisk = join(dist, "builds", SLUG, VERSION, "index.html");
   report(
-    `dist carries ${SLUG} ${VERSION} with its Bridge config beside it`,
-    existsSync(indexOnDisk) && existsSync(join(dist, "builds", SLUG, VERSION, "playgama-bridge-config.json")),
+    `${where} dist carries ${SLUG} ${VERSION} with its Bridge config beside it`,
+    existsSync(join(dist, "builds", SLUG, VERSION, "index.html")) &&
+      existsSync(join(dist, "builds", SLUG, VERSION, "playgama-bridge-config.json")),
     `missing under ${join(dist, "builds", SLUG, VERSION)}`,
   );
 
-  server = serve();
-  const origin = `http://127.0.0.1:${server.port}`;
-  const home = await get(`${BASE}`);
-  report("the studio page resolves under the Pages base path", home.status === 200 && home.text.includes("One-Coin Studios"), `GET ${origin}${BASE} -> ${home.status}`);
-
-  const play = await get(`${BASE}play/?game=${SLUG}`);
-  report("the play page resolves under the Pages base path", play.status === 200 && play.text.includes("play-"), `GET play page -> ${play.status}`);
-
-  const playRefs = refs(play.text).filter((ref) => ref.startsWith(BASE));
-  report("the play page declares its own assets under the base path", playRefs.length >= 2, playRefs.join(", "));
-  for (const ref of playRefs) {
-    const asset = await get(ref);
-    report(`  ${ref}`, asset.status === 200, `-> ${asset.status}`);
-  }
-
-  const bundle = playRefs.find((ref) => ref.endsWith(".js"));
-  const bundleText = bundle ? (await get(bundle)).text : "";
-  report(
-    "the play page's bundle names the approved release",
-    bundleText.includes(`"${SLUG}"`) && bundleText.includes(`"${VERSION}"`),
-    `bundle did not carry ${SLUG} ${VERSION}`,
-  );
-
-  const page = await get(buildPage);
-  report("the staged build's index.html resolves at its live URL", page.status === 200 && page.text.includes("Lucky Nines"), `GET ${buildPage} -> ${page.status}`);
-
-  for (const ref of refs(page.text)) {
-    if (/^[a-z]+:|^\/\//i.test(ref)) continue;
-    const asset = await get(`${BASE}builds/${SLUG}/${VERSION}/${ref}`);
-    report(`  build asset ${ref}`, asset.status === 200, `-> ${asset.status}`);
-  }
-
-  const config = await get(configUrl);
-  let placements = 0;
+  const server = serve(base);
   try {
-    const parsed = JSON.parse(config.text) as { advertisement?: { interstitial?: { placements?: unknown[] }; rewarded?: { placements?: unknown[] } } };
-    placements =
-      (parsed.advertisement?.interstitial?.placements?.length ?? 0) +
-      (parsed.advertisement?.rewarded?.placements?.length ?? 0);
-  } catch {
-    placements = -1;
+    const origin = `http://127.0.0.1:${server.port}`;
+    const at = (pathname: string): string => `${base}${pathname}`;
+    const buildUrl = at(`builds/${SLUG}/${VERSION}/index.html`);
+    const configUrl = at(`builds/${SLUG}/${VERSION}/playgama-bridge-config.json`);
+
+    const home = await get(origin, base);
+    report(`${where} the studio page resolves`, home.status === 200 && home.text.includes("One-Coin Studios"), `GET ${base} -> ${home.status}`);
+
+    const play = await get(origin, at(`play/?game=${SLUG}`));
+    report(`${where} the play page resolves`, play.status === 200 && play.text.includes("play-"), `GET play page -> ${play.status}`);
+
+    // The whole shape is about where assets point: under a domain they must be
+    // rooted at "/", under the project path they must carry the repo prefix.
+    const absolute = refs(play.text).filter((ref) => ref.startsWith("/") && !ref.startsWith("//"));
+    const rooted = base === "/" ? absolute.every((ref) => !ref.includes("/one-coin-studios")) : absolute.every((ref) => ref.startsWith(base));
+    report(
+      `${where} the play page's assets are rooted at ${base}`,
+      absolute.length >= 2 && rooted,
+      absolute.filter((ref) => (base === "/" ? ref.includes("/one-coin-studios") : !ref.startsWith(base))).join(", "),
+    );
+    for (const ref of absolute) {
+      const asset = await get(origin, ref);
+      report(`  ${where} ${ref}`, asset.status === 200, `-> ${asset.status}`);
+    }
+
+    const bundleRef = absolute.find((ref) => ref.endsWith(".js"));
+    const bundleText = bundleRef ? (await get(origin, bundleRef)).text : "";
+    report(
+      `${where} the play page's bundle names the approved release`,
+      bundleText.includes(`"${SLUG}"`) && bundleText.includes(`"${VERSION}"`),
+      `bundle did not carry ${SLUG} ${VERSION}`,
+    );
+
+    const page = await get(origin, buildUrl);
+    report(
+      `${where} the staged build's index.html resolves at its live URL`,
+      page.status === 200 && page.text.includes("Lucky Nines"),
+      `GET ${buildUrl} -> ${page.status}`,
+    );
+
+    for (const ref of refs(page.text)) {
+      if (/^[a-z]+:|^\/\//i.test(ref)) continue;
+      const asset = await get(origin, at(`builds/${SLUG}/${VERSION}/${ref}`));
+      report(`  ${where} build asset ${ref}`, asset.status === 200, `-> ${asset.status}`);
+    }
+
+    const config = await get(origin, configUrl);
+    let placements = 0;
+    try {
+      const parsed = JSON.parse(config.text) as {
+        advertisement?: { interstitial?: { placements?: unknown[] }; rewarded?: { placements?: unknown[] } };
+      };
+      placements =
+        (parsed.advertisement?.interstitial?.placements?.length ?? 0) + (parsed.advertisement?.rewarded?.placements?.length ?? 0);
+    } catch {
+      placements = -1;
+    }
+    report(
+      `${where} the bridge config sits beside the build and still declares its placements`,
+      config.status === 200 && placements >= 2,
+      `GET ${configUrl} -> ${config.status}, placements ${placements}`,
+    );
+
+    const ads = await get(origin, at("ads.txt"));
+    report(`${where} ads.txt is still absent, so no seller is invented`, ads.status === 404 && !existsSync(join(dist, "ads.txt")), `-> ${ads.status}`);
+
+    const robots = await get(origin, at("robots.txt"));
+    report(`${where} robots.txt is served`, robots.status === 200, `-> ${robots.status}`);
+  } finally {
+    server.stop(true);
   }
-  report(
-    "the bridge config sits beside the build and still declares its placements",
-    config.status === 200 && placements >= 2,
-    `GET ${configUrl} -> ${config.status}, placements ${placements}`,
-  );
+}
 
-  const ads = await get(`${BASE}ads.txt`);
-  report("ads.txt is still absent, so no seller is invented", ads.status === 404 && !existsSync(join(dist, "ads.txt")), `-> ${ads.status}`);
-
-  const robots = await get(`${BASE}robots.txt`);
-  report("robots.txt is served from the base path", robots.status === 200, `-> ${robots.status}`);
+try {
+  copyRepo();
+  approve();
+  for (const shape of SHAPES) await probe(shape);
 } catch (error) {
   report("the fixture ran to completion", false, (error as Error).message);
 } finally {
-  server?.stop(true);
   rmSync(tmp, { recursive: true, force: true });
 }
 
 if (failures === 0) {
-  console.log(`\nAn approved build publishes intact under ${BASE} — ${assertions} assertions\n`);
+  console.log(`\nAn approved build publishes intact in both deploy shapes — ${assertions} assertions\n`);
   process.exit(0);
 }
 
