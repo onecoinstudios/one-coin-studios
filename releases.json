@@ -1,3 +1,20 @@
 {
-  "games": []
+  "games": [
+    {
+      "slug": "lucky-nines",
+      "active": "",
+      "releases": [
+        {
+          "version": "1.0.0",
+          "releasedAt": "2026-11-30",
+          "digest": "sha256:ed460767334448b5f7777d38101cd181e4d09b74a3e0028ee16e3f7becd57d7d",
+          "archive": "builds/lucky-nines-1.0.0.zip",
+          "archiveSha256": "sha256:5446fe2c57d0eae19ca7ac4be956a917b5d1bd9a78592b051b2c3815f2d0e7d7",
+          "files": 4,
+          "bytes": 409544,
+          "approval": null
+        }
+      ]
+    }
+  ]
 }

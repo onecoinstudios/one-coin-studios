@@ -1,0 +1,353 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Lucky Nines</title>
+    <meta name="description" content="A ninety-second merge board. Three of a kind become the next nine." />
+    <!--
+      Playgama Bridge. Required order: first script in <head>, loaded normally,
+      and initialization finishes before the game starts. Vendored next to this
+      page so the build makes no external requests.
+    -->
+    <script src="playgama-bridge.js"></script>
+    <style>
+      :root {
+        --cream: #fbf3e2;
+        --cream-deep: #f3e6cc;
+        --ink: #3a2318;
+        --gold: #fdb92b;
+        --gold-deep: #f09b00;
+        --line: #e6d4b4;
+        --muted: #7b6551;
+        --good: #2f7d4f;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        height: 100%;
+      }
+
+      body {
+        margin: 0;
+        overflow: hidden;
+        background: var(--cream);
+        color: var(--ink);
+        font-family: "Trebuchet MS", system-ui, sans-serif;
+        -webkit-font-smoothing: antialiased;
+        -webkit-user-select: none;
+        user-select: none;
+        -webkit-tap-highlight-color: transparent;
+        touch-action: manipulation;
+      }
+
+      .screen {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        height: 100%;
+        padding: clamp(10px, 2.4vmin, 20px);
+        gap: clamp(8px, 1.5vmin, 14px);
+      }
+
+      header,
+      .stats {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 8px;
+      }
+
+      header {
+        font-size: clamp(11px, 1.7vmin, 13px);
+      }
+
+      .brand {
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+      }
+
+      .state {
+        color: var(--muted);
+      }
+
+      .stats {
+        font-size: clamp(12px, 2vmin, 15px);
+        font-weight: 700;
+      }
+
+      .stats small {
+        display: block;
+        font-size: 0.68em;
+        font-weight: 700;
+        letter-spacing: 0.09em;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+
+      .clock {
+        font-variant-numeric: tabular-nums;
+      }
+
+      .clock.low {
+        color: #b8352f;
+      }
+
+      .board {
+        flex: 1 1 auto;
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        grid-template-rows: repeat(4, 1fr);
+        gap: clamp(5px, 1.1vmin, 9px);
+        min-height: 0;
+        padding: clamp(6px, 1.3vmin, 10px);
+        border: 3px solid var(--ink);
+        border-radius: 18px;
+        background: var(--cream-deep);
+        box-shadow: 0 6px 0 var(--ink);
+      }
+
+      .cell {
+        display: grid;
+        place-items: center;
+        min-height: 0;
+        padding: 0;
+        border: 2px solid var(--line);
+        border-radius: 12px;
+        background: #fffaf0;
+        font: inherit;
+        font-size: clamp(15px, 4.6vmin, 34px);
+        font-weight: 800;
+        color: var(--ink);
+        cursor: pointer;
+        transition: transform 0.07s ease, background 0.12s ease, border-color 0.12s ease;
+      }
+
+      .cell:active {
+        transform: scale(0.96);
+      }
+
+      .cell:focus-visible {
+        outline: 3px solid var(--gold-deep);
+        outline-offset: 1px;
+      }
+
+      .cell.filled {
+        border-color: var(--ink);
+        background: var(--gold);
+        cursor: default;
+        box-shadow: inset 0 -4px 0 rgba(58, 35, 24, 0.18);
+      }
+
+      .cell.v-1 { background: #ffe9a8; }
+      .cell.v-3 { background: #ffd977; }
+      .cell.v-9 { background: var(--gold); }
+      .cell.v-27 { background: var(--gold-deep); color: #fffaf0; }
+      .cell.v-81 { background: #d97c1b; color: #fffaf0; }
+      .cell.v-243,
+      .cell.v-729,
+      .cell.v-2187 {
+        background: var(--ink);
+        color: var(--gold);
+      }
+
+      .cell.merged {
+        animation: pop 0.18s ease;
+      }
+
+      @keyframes pop {
+        0% { transform: scale(0.82); }
+        60% { transform: scale(1.08); }
+        100% { transform: scale(1); }
+      }
+
+      .next {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 10px;
+        font-size: clamp(11px, 1.7vmin, 13px);
+        color: var(--muted);
+        font-weight: 700;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+      }
+
+      .next b {
+        display: inline-grid;
+        place-items: center;
+        min-width: 2.4em;
+        padding: 0.25em 0.5em;
+        border: 2px solid var(--ink);
+        border-radius: 9px;
+        background: var(--gold);
+        color: var(--ink);
+        font-size: 1.25em;
+        letter-spacing: 0;
+        text-transform: none;
+      }
+
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 10px;
+      }
+
+      button.action {
+        font: inherit;
+        font-size: clamp(12px, 1.9vmin, 15px);
+        font-weight: 700;
+        padding: 0.7em 1.15em;
+        border: 3px solid var(--ink);
+        border-radius: 12px;
+        background: var(--gold);
+        color: var(--ink);
+        box-shadow: 0 4px 0 var(--ink);
+        cursor: pointer;
+      }
+
+      button.action:active {
+        transform: translateY(3px);
+        box-shadow: 1px 1px 0 var(--ink);
+      }
+
+      button.action[hidden] {
+        display: none;
+      }
+
+      .track {
+        display: flex;
+        gap: 6px;
+        font-size: clamp(9px, 1.4vmin, 11px);
+        font-weight: 700;
+        letter-spacing: 0.05em;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+
+      .track span {
+        flex: 1 1 0;
+        padding: 0.4em 0.2em;
+        text-align: center;
+        border: 2px solid var(--line);
+        border-radius: 8px;
+        background: #fffaf0;
+      }
+
+      .track span.done {
+        border-color: var(--good);
+        color: var(--good);
+        background: #eaf6ee;
+      }
+
+      .overlay {
+        position: absolute;
+        inset: 0;
+        display: none;
+        place-items: center;
+        padding: 18px;
+        background: rgba(58, 35, 24, 0.42);
+      }
+
+      .overlay.show {
+        display: grid;
+      }
+
+      .panel {
+        width: min(340px, 100%);
+        padding: 20px;
+        text-align: center;
+        border: 3px solid var(--ink);
+        border-radius: 18px;
+        background: var(--cream);
+        box-shadow: 0 8px 0 var(--ink);
+      }
+
+      .panel h1 {
+        margin: 0 0 4px;
+        font-size: clamp(20px, 4vmin, 28px);
+      }
+
+      .panel p {
+        margin: 0 0 14px;
+        font-size: clamp(12px, 1.9vmin, 15px);
+        color: var(--muted);
+      }
+
+      .panel .score {
+        margin: 0 0 14px;
+        font-size: clamp(26px, 6vmin, 40px);
+        font-weight: 800;
+        color: var(--ink);
+      }
+
+      .panel .actions {
+        flex-direction: column;
+      }
+
+      .paused .board,
+      .paused .next,
+      .paused .track {
+        filter: grayscale(0.55);
+      }
+
+      .paused .cell {
+        pointer-events: none;
+      }
+
+      .sr {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip: rect(0 0 0 0);
+        white-space: nowrap;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="screen" id="screen">
+      <header>
+        <span class="brand">Lucky Nines · 1.0.0</span>
+        <span class="state" id="state">starting…</span>
+      </header>
+
+      <div class="stats">
+        <span><small>Coins</small><span id="coins">0</span></span>
+        <span><small>Time</small><span class="clock" id="clock">1:30</span></span>
+        <span><small>Best tile</small><span id="best">1</span></span>
+      </div>
+
+      <div class="board" id="board" role="grid" aria-label="Merge board"></div>
+
+      <p class="next">Next <b id="next">1</b></p>
+
+      <div class="actions">
+        <button class="action" id="start" type="button">Start a run</button>
+        <button class="action" id="revive" type="button" hidden>Watch ad · +30s</button>
+      </div>
+
+      <div class="track" id="track" aria-label="Unlock track"></div>
+
+      <div class="overlay" id="overlay" role="dialog" aria-modal="true" aria-labelledby="overlay-title">
+        <div class="panel">
+          <h1 id="overlay-title">Run over</h1>
+          <p id="overlay-note">Board wiped. The coins are yours.</p>
+          <p class="score" id="overlay-score">0</p>
+          <div class="actions">
+            <button class="action" id="again" type="button">Play again</button>
+            <button class="action" id="overlay-revive" type="button" hidden>Watch ad · +30s</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script src="game.js"></script>
+  </body>
+</html>

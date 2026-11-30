@@ -1,0 +1,11 @@
+{
+  "advertisement": {
+    "minimumDelayBetweenInterstitial": 60,
+    "interstitial": {
+      "placements": [{ "id": "run_over" }]
+    },
+    "rewarded": {
+      "placements": [{ "id": "revive" }]
+    }
+  }
+}
