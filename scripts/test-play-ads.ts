@@ -30,8 +30,10 @@
  * with platform_id=standalone before either script loads, so when the wrap host
  * never arrives — an ad blocker, an offline phone, a bad deploy — Bridge waits
  * on initialize() and the player gets a game that never starts. The fixture
- * then answers the wrap host with a network error and proves the page reloads
- * the same build as a plain frame, where the game does reach "playing".
+ * then fails each script in turn — the wrap host after the ads SDK loaded, then
+ * the ads SDK itself, which never even requests the host — and proves the page
+ * reloads the same build as a plain frame both times, with the game reaching
+ * "playing".
  *
  * Chrome is what runs the page, so the fixture skips — exit 0 and a line saying
  * so — when no browser is found, like test:runtime. The build is not skipped:
@@ -66,7 +68,8 @@ function usage(): void {
       "  platform_id=standalone, that the ads SDK loads before the wrap host, and",
       "  that the host is initialised with that channel id, game id and the",
       "  frame's origin — the lane the runtime gate cannot see. It then fails the",
-      "  wrap host and proves the game still mounts and reaches play.",
+      "  wrap host, and then the ads SDK itself, and proves the game still mounts",
+      "  and reaches play both times.",
       "  Skips, exit 0, when there is no Chrome or Chromium to run the page in.",
       "",
       "Exits 0 when every assertion passes, 1 when one fails, 2 on bad usage.",
@@ -353,8 +356,8 @@ try {
   const requested: string[] = [];
   const unexpected: string[] = [];
   const consoleErrors: string[] = [];
-  /** Set for the second pass: the wrap host answers with a network error. */
-  let failHost = false;
+  /** Set for the failure passes: any Playgama URL containing this answers with a network error. */
+  let failUrl: string | null = null;
 
   cdp.onMessage((message) => {
     if (message.sessionId !== sessionId) return;
@@ -364,7 +367,7 @@ try {
       const requestId = String(params.requestId);
       const url = String(((params.request as Record<string, unknown>) ?? {}).url ?? "");
       requested.push(url);
-      if (failHost && url.includes("wrap-host")) {
+      if (failUrl && url.includes(failUrl)) {
         cdp
           ?.send("Fetch.failRequest", { requestId, errorReason: "Failed" }, sessionId)
           .catch((error: Error) => unexpected.push(`fail ${url}: ${error.message}`));
@@ -509,68 +512,114 @@ try {
   );
   report("the play page does not show the not-public state", Boolean(state?.emptyHidden), them());
 
-  // ------------------------- the host never arrives ----------------------
+  // --------------------------- the scripts fail -------------------------
   // platform_id=standalone is already on the frame before either script loads,
-  // so a wrap host that never answers is the difference between "ads off" and
-  // "game never starts". Fail its request and watch the page recover.
-  failHost = true;
-  requested.length = 0;
-  consoleErrors.length = 0;
+  // so any failure in this lane is the difference between "ads off" and "game
+  // never starts". Both branches are exercised: the wrap host dying after the
+  // ads SDK loaded, and the ads SDK itself never arriving — the second never
+  // even requests the host, so the fallback cannot depend on having tried.
+  const recoverWith = async (fail: string) => {
+    failUrl = fail;
+    requested.length = 0;
+    consoleErrors.length = 0;
 
-  await cdp.send("Page.navigate", { url: `${origin}/play/?game=${GAME}` }, sessionId);
+    await cdp?.send("Page.navigate", { url: `${origin}/play/?game=${GAME}` }, sessionId);
 
-  const fallbackAt = Date.now();
-  let fallback: PlayState | null = null;
-  while (Date.now() < fallbackAt + READY_TIMEOUT_MS) {
-    fallback = (await evaluate(STATE)) as PlayState | null;
-    if (fallback?.frame && fallback.ads === "off" && fallback.game === "playing") break;
-    await Bun.sleep(150);
-  }
+    const startedAt = Date.now();
+    let page: PlayState | null = null;
+    while (Date.now() < startedAt + READY_TIMEOUT_MS) {
+      page = (await evaluate(STATE)) as PlayState | null;
+      if (page?.frame && page.ads === "off" && page.game === "playing") break;
+      await Bun.sleep(150);
+    }
 
-  let fallbackUrl: URL | null = null;
-  try {
-    fallbackUrl = fallback?.frame ? new URL(fallback.frame.src) : null;
-  } catch {
-    fallbackUrl = null;
-  }
+    let url: URL | null = null;
+    try {
+      url = page?.frame ? new URL(page.frame.src) : null;
+    } catch {
+      url = null;
+    }
 
-  const recovery = () =>
-    [
-      `state  ${JSON.stringify(fallback)}`,
-      `asked  ${requested.join(", ") || "nothing"}`,
-      unexpected.length > 0 ? `unexpected  ${unexpected.join(", ")}` : "",
-      consoleErrors.length > 0 ? `console  ${consoleErrors.slice(-4).join(" | ")}` : "",
-    ]
-      .filter(Boolean)
-      .join("\n");
+    const asked = [...requested];
+    const errors = [...consoleErrors];
+    const detail = () =>
+      [
+        `state  ${JSON.stringify(page)}`,
+        `asked  ${asked.join(", ") || "nothing"}`,
+        unexpected.length > 0 ? `unexpected  ${unexpected.join(", ")}` : "",
+        errors.length > 0 ? `console  ${errors.slice(-4).join(" | ")}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n");
 
+    return { page, url, asked, errors, detail };
+  };
+
+  // Branch one: the ads SDK loads, the wrap host does not.
+  const hostDown = await recoverWith("wrap-host");
   report(
     "a failed wrap host keeps the game mounted on the same build",
-    Boolean(fallbackUrl) &&
-      fallbackUrl?.pathname === `/builds/${GAME}/${version}/index.html` &&
-      fallback?.frame?.id === "game-iframe",
-    recovery(),
+    Boolean(hostDown.url) &&
+      hostDown.url?.pathname === `/builds/${GAME}/${version}/index.html` &&
+      hostDown.page?.frame?.id === "game-iframe",
+    hostDown.detail(),
   );
   report(
     "the fallback frame drops platform_id so Bridge can boot",
-    Boolean(fallbackUrl) && !fallbackUrl?.searchParams.has("platform_id"),
-    recovery(),
+    Boolean(hostDown.url) && !hostDown.url?.searchParams.has("platform_id"),
+    hostDown.detail(),
   );
   report(
     "the wrap host is never initialised in the fallback",
-    fallback !== null && fallback.init === null && fallback.initReturned === false,
-    recovery(),
+    hostDown.page !== null && hostDown.page.init === null && hostDown.page.initReturned === false,
+    hostDown.detail(),
   );
-  report("the page marks ads off", fallback?.ads === "off", recovery());
+  report("the page marks ads off", hostDown.page?.ads === "off", hostDown.detail());
   report(
     "the game itself reaches playable, not just a frame",
-    fallback?.game === "playing",
-    recovery(),
+    hostDown.page?.game === "playing",
+    hostDown.detail(),
   );
   report(
     "the failed host is reported rather than swallowed",
-    consoleErrors.some((line) => line.includes("Playgama ads unavailable")),
-    recovery(),
+    hostDown.errors.some((line) => line.includes("Playgama ads unavailable")),
+    hostDown.detail(),
+  );
+
+  // Branch two: the first script never arrives, so the host is never asked for.
+  const sdkDown = await recoverWith("/ads/");
+  report(
+    "a failed ads SDK keeps the game mounted on the same build",
+    Boolean(sdkDown.url) &&
+      sdkDown.url?.pathname === `/builds/${GAME}/${version}/index.html` &&
+      sdkDown.page?.frame?.id === "game-iframe",
+    sdkDown.detail(),
+  );
+  report(
+    "the fallback frame drops platform_id when the first script fails",
+    Boolean(sdkDown.url) && !sdkDown.url?.searchParams.has("platform_id"),
+    sdkDown.detail(),
+  );
+  report(
+    "the wrap host is never requested when the ads SDK fails",
+    !sdkDown.asked.some((url) => url.includes("wrap-host")),
+    sdkDown.detail(),
+  );
+  report(
+    "no host is initialised when the ads SDK fails",
+    sdkDown.page !== null && sdkDown.page.init === null && sdkDown.page.initReturned === false,
+    sdkDown.detail(),
+  );
+  report("the page marks ads off when the first script fails", sdkDown.page?.ads === "off", sdkDown.detail());
+  report(
+    "the game reaches playable when the ads SDK fails",
+    sdkDown.page?.game === "playing",
+    sdkDown.detail(),
+  );
+  report(
+    "the early failure is reported rather than swallowed",
+    sdkDown.errors.some((line) => line.includes("Playgama ads unavailable")),
+    sdkDown.detail(),
   );
 } finally {
   try {

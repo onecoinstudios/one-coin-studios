@@ -55,7 +55,7 @@ const CHAIN: Step[] = [
   },
   {
     script: "test:play-ads",
-    what: "the built play page gives the game platform_id=standalone and the ads host the channel id, game id and frame origin, and falls back to a playable frame when the host fails",
+    what: "the built play page gives the game platform_id=standalone and the ads host the channel id, game id and frame origin, and falls back to a playable frame when either script fails",
   },
   { script: "test:bootstrap", what: "the first-deploy window closes on its own" },
   { script: "test:help", what: "every command still answers --help and refuses bad options" },
