@@ -221,8 +221,14 @@ async function probe({ base, label }: { base: string; label: string }): Promise<
       report(`  ${where} ${ref}`, asset.status === 200, `-> ${asset.status}`);
     }
 
-    const bundleRef = absolute.find((ref) => ref.endsWith(".js"));
-    const bundleText = bundleRef ? (await get(origin, bundleRef)).text : "";
+    // Every script the page loads, not just the first: the data file is shared
+    // with the studio page, so Vite may put it in its own chunk.
+    const bundleRefs = absolute.filter((ref) => ref.endsWith(".js"));
+    const bundleText = (
+      await Promise.all(bundleRefs.map((ref) => get(origin, ref)))
+    )
+      .map((response) => response.text)
+      .join("\n");
     report(
       `${where} the play page's bundle names the approved release`,
       bundleText.includes(`"${SLUG}"`) && bundleText.includes(`"${VERSION}"`),

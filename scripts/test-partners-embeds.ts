@@ -23,7 +23,8 @@
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-import { EMBED_ALLOW, PARTNERS_EMBEDS, validEmbed } from "../src/partners.ts";
+import showcase from "../src/games.json";
+import { EMBED_ALLOW, validEmbed } from "../src/partners.ts";
 
 let failures = 0;
 let assertions = 0;
@@ -92,13 +93,15 @@ report("surrounding whitespace is refused rather than trimmed", validEmbed(` ${e
 report("a non-URL is refused", validEmbed("playgama") === null);
 report("an empty value is refused", validEmbed("") === null && validEmbed(undefined) === null);
 
-const configured = Object.entries(PARTNERS_EMBEDS);
+const configured = (showcase as Array<{ slug: string; embedUrl?: string }>).filter(
+  (entry) => (entry.embedUrl ?? "") !== "",
+);
 report(
   `every configured embed (${configured.length}) is https with a clid and used verbatim`,
-  configured.every(([, url]) => validEmbed(url) === url),
+  configured.every((entry) => validEmbed(entry.embedUrl) === entry.embedUrl),
   configured
-    .filter(([, url]) => validEmbed(url) !== url)
-    .map(([slug, url]) => `${slug}: ${url} is not a usable embed`)
+    .filter((entry) => validEmbed(entry.embedUrl) !== entry.embedUrl)
+    .map((entry) => `${entry.slug}: ${entry.embedUrl} is not a usable embed`)
     .join("\n"),
 );
 
@@ -109,17 +112,24 @@ report(
   EMBED_ALLOW,
 );
 
-const play = readFileSync(join(resolve(import.meta.dir, ".."), "src", "play.ts"), "utf8");
-report(
-  "the embed frame is never sandboxed",
-  !/\.sandbox\b|setAttribute\(\s*["']sandbox|\bsandbox\s*=/.test(play),
-  "src/play.ts sets a sandbox attribute, which can block Playgama's ads",
-);
-report(
-  "the embed frame is given the URL verbatim, with no reconstruction",
-  /frame\.src = url;/.test(play),
-  "src/play.ts no longer assigns the configured URL directly",
-);
+const source = (file: string): string =>
+  readFileSync(join(resolve(import.meta.dir, ".."), "src", file), "utf8");
+
+for (const file of ["play.ts", "showcase.ts"]) {
+  const text = source(file);
+  report(
+    `${file} never sandboxes the game frame`,
+    !/\.sandbox\b|setAttribute\(\s*["']sandbox|\bsandbox\s*=/.test(text),
+    `src/${file} sets a sandbox attribute, which can block Playgama's ads`,
+  );
+  report(
+    `${file} gives the frame the configured URL verbatim`,
+    /frame\.src = (url|embed);/.test(text),
+    `src/${file} no longer assigns the configured URL directly`,
+  );
+}
+
+const play = source("play.ts");
 report(
   "a configured embed is preferred over the self-hosted lane",
   /else if \(embed\) \{/.test(play) && /mountEmbed\(embed, game\.slug\)/.test(play),
@@ -129,7 +139,7 @@ report(
 if (failures === 0) {
   if (configured.length === 0) {
     console.log(
-      "SKIP  no Partners embeds configured — players get the self-hosted lane until one is pasted into src/partners.ts",
+      "SKIP  no Partners embeds configured — players get the self-hosted lane until one is pasted into src/games.json",
     );
   }
   console.log(`\nThe embed rule holds — ${assertions} assertions\n`);

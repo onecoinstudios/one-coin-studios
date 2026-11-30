@@ -21,8 +21,8 @@
  *   test:help         every command still answers --help and refuses what it does not know
  *   check:builds      every released build still matches its recorded digest, and its approval is a real record
  *   test:approvals    a shared, backdated or placeholder approval is refused
- *   check:cards     the studio page's cards match the slate and the ledger
- *   test:cards      an approved release with no slate entry is refused
+ *   check:showcase  the games data can render cards and every embed can earn
+ *   test:showcase   an embed with no clid, a public game page or a missing thumbnail is refused
  *   test:published  an approved build is served intact at the project path and the root
  *   test:origin     the deploy's origin rewrite replaces every placeholder and misses nothing
  *   test:embeds     a Playgama Partners embed is used verbatim, and only with a clid
@@ -74,10 +74,10 @@ const CHAIN: Step[] = [
     script: "test:approvals",
     what: "a shared approval reference, one dated before its release, or a fixture/placeholder reference is refused",
   },
-  { script: "check:cards", what: "the studio page's cards match the slate and the ledger" },
+  { script: "check:showcase", what: "the games data renders cards, its embeds are https with a clid, and approved releases keep a card" },
   {
-    script: "test:cards",
-    what: "an approved release whose slug is not on the slate is refused",
+    script: "test:showcase",
+    what: "an embed without a clid, the public playgama.com page and a missing thumbnail are refused",
   },
   {
     script: "test:published",

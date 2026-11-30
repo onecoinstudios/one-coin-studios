@@ -1,27 +1,26 @@
 /**
- * Playgama Partners embed URLs, copied verbatim from the Partners dashboard.
+ * Playgama Partners embed URLs, as configured in the games data.
  *
- * A game that has one here is played on this site by framing Playgama's embed,
- * with ads and attribution running inside Playgama's own page. A game without
- * one falls back to the approved self-hosted build, so nothing breaks while the
- * URLs are being collected.
+ * The single source is src/games.json — the same entries the showcase renders —
+ * so a game cannot be embedded in one place and not the other. A URL is used
+ * exactly as pasted there: it carries the `clid` that earns the commission, and
+ * rebuilding it, reordering its query parameters or normalising its encoding is
+ * how the clid gets lost.
  *
- * Rules this file exists to keep:
+ * Rules enforced by `validEmbed` and check:showcase:
  *
- *   - The URL is used exactly as pasted. It carries the `clid` that earns the
- *     commission, and rebuilding or "tidying" it is how the clid gets lost, so
- *     `validEmbed` returns the original string or nothing — never a normalised
- *     URL.
- *   - The embed must be https and must still have a non-empty `clid`. A URL
- *     without one would play the game unpaid, which is worse than not playing.
- *   - No game file is downloaded or copied: Playgama keeps serving the build, so
- *     its ads keep running.
- *
- * To add one, paste the dashboard URL as the value, slug keyed like the slate:
- *
- *   "lucky-nines": "https://…?clid=…",
+ *   - https, and a non-empty `clid`; a URL without one would play the game
+ *     unpaid, which is worse than not playing.
+ *   - the public playgama.com game page is not an embed; the Partners URL is.
+ *   - no game file is downloaded or copied: Playgama keeps serving the build.
  */
-export const PARTNERS_EMBEDS: Readonly<Record<string, string>> = {};
+import showcase from "./games.json";
+
+type Entry = { slug: string; embedUrl?: string };
+
+const EMBEDS: Record<string, string> = Object.fromEntries(
+  (showcase as Entry[]).map((entry) => [entry.slug, entry.embedUrl ?? ""]),
+);
 
 /** The iframe permissions a monetized Playgama embed needs. */
 export const EMBED_ALLOW = "autoplay; fullscreen; gamepad";
@@ -49,7 +48,7 @@ export function validEmbed(raw: string | undefined | null): string | null {
   return raw;
 }
 
-/** The configured embed for a slate slug, or null to use the self-hosted lane. */
+/** The configured embed for a slug, or null when the game uses the build lane. */
 export function partnersEmbed(slug: string): string | null {
-  return validEmbed(PARTNERS_EMBEDS[slug]);
+  return validEmbed(EMBEDS[slug]);
 }

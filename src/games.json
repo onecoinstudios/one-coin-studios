@@ -1,0 +1,26 @@
+[
+  {
+    "title": "Lucky Nines",
+    "slug": "lucky-nines",
+    "tagline": "A merge board that wipes every ninety seconds, with a permanent unlock track underneath. Short enough for a coffee break, deep enough that you plan the last ten seconds.",
+    "thumbnail": "games/lucky-nines.jpg",
+    "embedUrl": "",
+    "wrapUrl": ""
+  },
+  {
+    "title": "Market Day",
+    "slug": "market-day",
+    "tagline": "Run one market stall, then buy the street. Each in-game day is a five-minute session, and the town keeps its stock, regulars and grudges between visits.",
+    "thumbnail": "games/market-day.jpg",
+    "embedUrl": "",
+    "wrapUrl": ""
+  },
+  {
+    "title": "Skyway Sprint",
+    "slug": "skyway-sprint",
+    "tagline": "One input: tap. A new course every day, ghost replays of your own runs, and a board that resets at midnight so nobody runs away with it by Tuesday.",
+    "thumbnail": "games/skyway-sprint.jpg",
+    "embedUrl": "",
+    "wrapUrl": ""
+  }
+]

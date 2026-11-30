@@ -1,4 +1,5 @@
 import "./styles.css";
+import "./showcase";
 
 /* Mobile menu: the nav collapses under 940px, where the button is shown. */
 const header = document.querySelector<HTMLElement>(".site-header");

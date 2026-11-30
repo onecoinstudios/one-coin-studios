@@ -1,8 +1,10 @@
 # One-Coin Studios
 
-A static studio site, published to GitHub Pages from `dist/`. The games are
-Playgama exports served from `public/builds/<slug>/<version>/`; nothing else is
-a backend, and no build reaches a player until Playgama has approved it.
+A static studio site, published to GitHub Pages from `dist/`. The games play
+through Playgama's Partners embeds, configured in `src/games.json`; a separate
+lane can serve a Playgama-approved export from `public/builds/<slug>/<version>/`.
+Nothing else is a backend, and no self-hosted build reaches a player until
+Playgama has approved it.
 
 Game briefs and market notes live in `research/` — plain Markdown beside the
 games they describe. Research is not deployed: only `index.html`, `play/` and
@@ -23,17 +25,50 @@ specific one).
 it never reaches `public/builds/`, the CI gate or a deploy — `test:play-ads`
 stages its own copy in a throwaway site.
 
-## Adding a game
+## Adding a game to the showcase
 
-1. Unzip the Playgama export into `games/<slug>/`: `index.html` at the folder
-   root, `playgama-bridge-config.json` beside it, no external URLs and no
-   browser storage in the game's own files.
-2. Add `{ slug, title }` to `SLATE` in `src/games.ts`.
-3. Add a card to `index.html`: `<article class="game">` with a
-   `play/?game=<slug>` link and a `<p class="status">` badge. Until a release is
-   approved the badge must not carry `status-live`; once one is, it must carry
-   `status-live` and wording like "Play now" — `check:cards` fails both ways.
-4. `bun run check:cards`.
+The studio grid is generated from `src/games.json`; adding a game is one entry
+and its thumbnail, with no markup, style or script change.
+
+1. Publish the game on Playgama with a web build that integrates the Playgama
+   Bridge — the ads inside the game come from it.
+2. In the Playgama Partners dashboard, copy the game's embed URL and confirm it
+   contains `clid=`. That parameter is the commission; the site refuses an embed
+   without one rather than play the game unpaid.
+3. Optional: give the game a Playgama Wrap domain and copy its URL for the
+   full-screen link.
+4. Add the entry to `src/games.json`:
+
+   ```json
+   {
+     "title": "Game name",
+     "slug": "game-name",
+     "tagline": "One sentence for the card.",
+     "thumbnail": "games/game-name.jpg",
+     "embedUrl": "https://…?clid=…",
+     "wrapUrl": ""
+   }
+   ```
+
+   Put the thumbnail in `public/games/`. Leave `embedUrl` blank while the game
+   is in development: the card says "Coming soon" with no Play button, and no
+   placeholder or guessed URL is ever used. `bun run check:showcase` refuses an
+   embed that is not https, has lost its `clid`, or is the public playgama.com
+   page, and `bun run build` runs the same check before Vite.
+5. On the live site, open the game from its card, trigger an ad if the game
+   offers one, then close the player. Closing sets the frame to `about:blank`,
+   so the game and its audio stop; fullscreen works from the player bar.
+6. A day or two later, confirm plays appear under your `clid` in the Partners
+   dashboard.
+
+A card's iframe is created on the click, never on page load, so nothing is
+requested from Playgama until someone presses Play now. The frame is not
+sandboxed and allows autoplay, fullscreen and gamepad.
+
+Self-hosting a build is a separate, optional lane for games Playgama has
+approved but not embedded: unzip the export into `games/<slug>/`, add it to
+`SLATE`, and follow the release and approve sections below. Those cards get a
+Play link automatically once `releases.json` records the approval.
 
 ## Release: stage it, don't deploy it
 
@@ -77,9 +112,9 @@ Records the approval against that version and points `active` at it. The
 reference is required: `--approve` refuses to write an approval it cannot trace,
 and `check:builds` then refuses a ledger where two releases share one reference,
 where the date precedes the release, or where the string is a fixture or
-placeholder. Then make
-the card claim it (`status-live`, e.g. "Play now") and push — the deploy carries
-only approved builds, and the play page loads the pinned one.
+placeholder. The card follows the ledger: an approved build gets a Play now
+link to its play page, so there is no badge to edit by hand. Push, and the
+deploy carries only approved builds.
 
 ## Roll back
 
@@ -108,20 +143,25 @@ attribute an impression.
 
 ### Partners embeds are the default
 
-Paste a game's embed URL from the Playgama Partners dashboard into
-`src/partners.ts`, keyed by its slate slug:
+**TODO:** all three entries in `src/games.json` currently have an empty
+`embedUrl`, so their cards say "Coming soon". Paste the Partners URL (with
+`clid`) for each game when you have it — nothing else needs to change.
 
-```ts
-"lucky-nines": "https://…?clid=…",
+Paste a game's embed URL from the Playgama Partners dashboard into its entry in
+`src/games.json` — the same file the cards read:
+
+```json
+{ "slug": "lucky-nines", "embedUrl": "https://…?clid=…" }
 ```
 
-The play page frames that URL **verbatim** — the `clid` and every other query
-parameter stay as issued — with `allow="autoplay; fullscreen; gamepad"` and
-`allowfullscreen`, and no `sandbox` attribute, so Playgama's ads keep running.
-No game file is copied into this repo; Playgama serves the build. A URL that is
-not https or has lost its `clid` is refused rather than played unpaid, and the
-game keeps using its approved self-hosted build until a valid embed is pasted
-in. `test:embeds` guards both rules.
+The card then opens a modal that frames that URL **verbatim** — the `clid` and
+every other query parameter stay as issued — with
+`allow="autoplay; fullscreen; gamepad"` and `allowfullscreen`, and no `sandbox`
+attribute, so Playgama's ads keep running. No game file is copied into this
+repo; Playgama serves the build. A URL that is not https or has lost its `clid`
+is refused rather than played unpaid, and the game keeps using its approved
+self-hosted build until a valid embed is pasted in. `check:showcase` and
+`test:embeds` guard the rules, and `/play/?game=<slug>` uses the same URL.
 
 A custom domain and a root `ads.txt` belong to Playgama Ad's separate
 self-hosted earning programme (publisher id, Google Ad Exchange, payouts), which
@@ -142,8 +182,8 @@ Pages moves there, and the workflow's origin rewrite follows it.
 | `test:help` | every command still prints `--help`/`-h` and refuses options it does not know |
 | `check:builds` | released builds still match their recorded digests, and each approval is a real record — unique, dated on or after its release, never a placeholder |
 | `test:approvals` | a shared approval reference, one dated before its release, or a fixture/placeholder reference is refused |
-| `check:cards` | the page's cards match the slate, the pin and the ledger — an approved release whose slug is not on the slate fails |
-| `test:cards` | an approved release off the slate is refused, a staged one is not, and the checked-in page still passes |
+| `check:showcase` | `src/games.json` can render cards: required fields, a thumbnail on disk, unique slugs, an https embed with a `clid`, no public playgama.com page, and a card for every approved release |
+| `test:showcase` | an embed with no `clid`, the public game page, a missing thumbnail, a duplicate slug and an http wrap URL are each refused, and the checked-in file passes |
 | `test:published` | an approved build, its assets and the Bridge config beside it resolve under `/one-coin-studios/` **and** at `/` for a custom domain, and `ads.txt` stays absent (synthetic approval in a temp copy) |
 | `test:embeds` | a Playgama Partners embed URL is framed verbatim — every query parameter kept — only when it is https with a non-empty `clid`, and the frame allows autoplay/fullscreen/gamepad with no `sandbox` |
 | `test:origin` | the deploy's rewrite of `https://example.com` to the real Pages origin replaces every canonical, OG, JSON-LD, `sitemap.xml` and `robots.txt` URL, refuses a placeholder it missed, and is idempotent (temp fixture + a copy of `dist/`) |
