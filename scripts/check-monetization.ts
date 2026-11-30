@@ -27,12 +27,15 @@
  * can never be satisfied: the site waits offline for a file that only an online
  * site can produce. So the order is fixed, and this check enforces the order:
  *
- *   1. Domain. A CNAME (or CUSTOM_DOMAIN) is required first and is never
- *      deferred — nothing can be verified on an address that does not exist.
- *   2. First deploy. Allowed with ads.txt and CLID still missing, but only while
- *      monetization-bootstrap.json declares a deadline and a reason. That deploy
- *      puts the site on the domain with the ad SDK off; it earns nothing, and
- *      the log says so.
+ *   1. Address. The site is published somewhere either way: a CNAME (or
+ *      CUSTOM_DOMAIN) when you own one, otherwise the Pages address GitHub
+ *      assigns this repo. That assigned address is enough to open the site and
+ *      hand Playgama a URL to review; it is not enough to earn, because no ad
+ *      platform can verify a github.io hostname for your account.
+ *   2. First deploy. Allowed with the custom domain, ads.txt and CLID still
+ *      missing, but only while monetization-bootstrap.json declares a deadline
+ *      and a reason. That deploy puts the site on the assigned address with the
+ *      ad SDK off; it earns nothing, and the log says so.
  *   3. Verification, then the sell. Domain verified -> publisher id -> ads.txt;
  *      Playgama channel -> CLID. Both committed, window deleted, and every later
  *      deploy is held to the full standard.
@@ -43,9 +46,10 @@
  * itself; it may be at most 21 days out, so extending it means writing a new
  * date in a new commit where the change is visible.
  *
- * What a window never covers: the domain, a malformed ads.txt, a placeholder
- * publisher id, a placeholder channel id. It defers exactly one state — "not
- * obtained yet" — and only for those two inputs. Anything already written is
+ * What a window never covers: a malformed domain, a malformed ads.txt, a
+ * placeholder publisher id, a placeholder channel id, or a repo with no Pages
+ * address at all. It defers exactly one state — "not obtained yet" — and
+ * anything already written is
  * held to the finished-site standard, so a bootstrap deploy cannot become the
  * place a placeholder quietly lives until someone notices.
  *
@@ -61,6 +65,7 @@
  * Exits 0 when nothing is blocked — everything set, or an active window covering
  * what has not arrived yet — 1 when something is blocked, 2 on bad usage.
  */
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 
@@ -106,6 +111,7 @@ const PLACEHOLDER = /^(?:x{4,}|0{4,}|(?:pub-|p_)(?:x+|0+)|your[-_ ].*|example.*|
 const PLACEHOLDER_DOMAIN = /(?:^|\.)(?:example\.(?:com|org|net)|yourdomain\.[a-z]+|domain\.(?:com|tld))$/i;
 
 const DOMAIN_FIX = `put your domain alone on one line of ${CNAME_FILE} at the repo root (no scheme, no path):\n  printf '%s\\n' your-domain.com > ${CNAME_FILE}`;
+const DOMAIN_FIX_DEFAULT = `${DOMAIN_FIX}\nor buy a domain and point it at Pages, then commit it — the assigned github.io\naddress deploys today but no ad platform can verify it`;
 const ADS_FIX = `create ${ADS_FILE} with the seller line from your ad console, one record per line:\n  google.com, pub-<your publisher id>, DIRECT, f08c47fec0942fa0`;
 const CLID_FIX = `paste your Playgama partner channel id into ${CLID_FILE}:\n  export const CLID = "<channel id from the Playgama console>";`;
 const BOOTSTRAP_FIX = `declare the first deploy in ${BOOTSTRAP_FILE}, at most ${BOOTSTRAP_MAX_DAYS} days out:\n  { "deadline": "<YYYY-MM-DD>", "reason": "<what you are waiting on>" }`;
@@ -200,11 +206,50 @@ function readBootstrap(repoRoot: string, today: number): Bootstrap {
   return { kind: "active", deadline, reason, daysLeft };
 }
 
+/** Where GitHub serves this repo when no custom domain is configured. */
+type PagesAddress = { host: string; origin: string; base: string };
+
+/** owner/repo, from CI first, then the checkout's origin remote. */
+function repoSlug(repoRoot: string): { owner: string; repo: string } | null {
+  const fromEnv = (process.env.GITHUB_REPOSITORY ?? "").trim();
+  if (/^[^/\s]+\/[^/\s]+$/.test(fromEnv)) {
+    const [owner, repo] = fromEnv.split("/");
+    return { owner, repo };
+  }
+  try {
+    const url = execFileSync("git", ["remote", "get-url", "origin"], {
+      cwd: repoRoot,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    const match = /github\.com[:/]([^/\s]+)\/([^/\s]+?)(?:\.git)?$/.exec(url);
+    if (match) return { owner: match[1], repo: match[2] };
+  } catch {
+    /* no checkout, no assigned address */
+  }
+  return null;
+}
+
 /**
- * The domain the site will be published on. The workflow reads CNAME first and
- * falls back to the CUSTOM_DOMAIN repository variable, so this accepts either —
- * but never both disagreeing, because then the site and the deploy would be
- * configured for different addresses.
+ * The address Pages assigns this repo: <owner>.github.io, under /<repo>/ for a
+ * project site. This is the real deploy target when no CNAME exists — the
+ * workflow resolves the same origin for the build, so the check and the deploy
+ * cannot disagree about where the site lives.
+ */
+function pagesAddress(repoRoot: string): PagesAddress | null {
+  const slug = repoSlug(repoRoot);
+  if (!slug) return null;
+  const owner = slug.owner.toLowerCase();
+  const host = `${owner}.github.io`;
+  if (slug.repo.toLowerCase() === host) return { host, origin: `https://${host}`, base: "/" };
+  return { host, origin: `https://${host}/${slug.repo}`, base: `/${slug.repo}/` };
+}
+
+/**
+ * The domain the site will be published on. A CNAME or CUSTOM_DOMAIN is the
+ * address you own; without one, Pages still publishes the repo on its assigned
+ * hostname, and that is the address the first deploy uses. Either is a real
+ * address the site is served from — but only the owned one can earn.
  */
 function domainFinding(repoRoot: string): Finding {
   const label = "custom domain";
@@ -214,12 +259,22 @@ function domainFinding(repoRoot: string): Finding {
   const where = cname ? CNAME_FILE : "CUSTOM_DOMAIN";
 
   if (!raw) {
+    const pages = pagesAddress(repoRoot);
+    if (!pages) {
+      return {
+        label,
+        ok: false,
+        state: "invalid",
+        detail: `no ${CNAME_FILE}, CUSTOM_DOMAIN is unset, and there is no GitHub remote or GITHUB_REPOSITORY to read the Pages address from — there is nowhere for the deploy to publish`,
+        fix: DOMAIN_FIX,
+      };
+    }
     return {
       label,
       ok: false,
       state: "missing",
-      detail: `no ${CNAME_FILE} at the repo root and CUSTOM_DOMAIN is unset — Pages would publish this on a github.io address`,
-      fix: DOMAIN_FIX,
+      detail: `no ${CNAME_FILE} and CUSTOM_DOMAIN is unset — Pages publishes this repo on ${pages.origin}, which no ad platform can verify for your account`,
+      fix: DOMAIN_FIX_DEFAULT,
     };
   }
 
@@ -371,11 +426,14 @@ function usage(): void {
       "",
       `  Fails unless the deploy can earn: a custom domain (${CNAME_FILE} or`,
       "  CUSTOM_DOMAIN), a seller in public/ads.txt, and a Playgama channel id.",
+      "  With no custom domain, the repo is still published on the Pages address",
+      "  GitHub assigns it — the address the first deploy uses — but no ad",
+      "  platform can verify a github.io hostname for your account.",
       "",
-      `  The first deploy may defer the last two through ${BOOTSTRAP_FILE}`,
-      `  (a deadline at most ${BOOTSTRAP_MAX_DAYS} days out, and a reason), because`,
-      "  the ad console verifies the domain by loading the live site. The domain",
-      "  is never deferred, and nothing written may be a placeholder.",
+      `  The first deploy may defer the domain, ads.txt and the channel id through`,
+      `  ${BOOTSTRAP_FILE} (a deadline at most ${BOOTSTRAP_MAX_DAYS} days out, and a`,
+      "  reason), because the ad console verifies the domain by loading the live",
+      "  site. Nothing already written may be malformed or a placeholder.",
       "",
       "Exits 0 when nothing is blocked, 1 when something is.",
     ].join("\n"),
@@ -402,9 +460,9 @@ function main(): number {
   const domain = domainFinding(repoRoot);
   const findings = [domain, adsFinding(repoRoot), clidFinding()];
 
-  // A window covers "not obtained yet", and only once the domain exists: the
-  // ad console cannot verify an address the site is not served from.
-  const deferred = active && domain.ok ? findings.filter((finding) => !finding.ok && finding.state === "missing") : [];
+  // A window covers "not obtained yet" — including the custom domain while the
+  // site is served from the Pages address — and never anything already written.
+  const deferred = active ? findings.filter((finding) => !finding.ok && finding.state === "missing") : [];
   for (const finding of deferred) {
     if (active) finding.deferred = { until: active.deadline, reason: active.reason, daysLeft: active.daysLeft };
   }
@@ -413,14 +471,7 @@ function main(): number {
   if (bootstrap.kind === "refused") {
     window = { label: "bootstrap window", ok: false, detail: bootstrap.detail, fix: bootstrap.fix };
   } else if (active) {
-    if (!domain.ok) {
-      window = {
-        label: "bootstrap window",
-        ok: false,
-        detail: `declared until ${active.deadline}, but it cannot cover anything yet — the domain comes first, because the ad console verifies it by loading the live site`,
-        fix: `set the domain, then deploy: this window covers what arrives after verification, not the address itself`,
-      };
-    } else if (deferred.length === 0) {
+    if (deferred.length === 0) {
       window = {
         label: "bootstrap window",
         ok: false,
@@ -462,7 +513,9 @@ function main(): number {
     );
     for (const finding of blocked) console.log(`      ${yellow(finding.label)}`);
     if (windowBlocks) {
-      console.log(`      ${yellow("bootstrap window")} ${dim("— it cannot cover a blocked domain or anything already written")}`);
+      console.log(
+        `      ${yellow("bootstrap window")} ${dim("— it cannot cover a malformed domain, anything already written, or a repo with no address")}`,
+      );
     }
     console.log(
       dim(

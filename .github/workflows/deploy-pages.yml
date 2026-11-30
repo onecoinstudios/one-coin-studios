@@ -203,10 +203,12 @@ jobs:
       # off — a green build earning nothing. This runs before the URL is
       # resolved, because it decides whether that URL can earn at all.
       #
-      # A first deploy may defer ads.txt and CLID through a dated window in
-      # monetization-bootstrap.json, since both need a live domain to obtain.
-      # The domain itself is never deferred, and the window warns in the log on
-      # every run that uses it.
+      # A first deploy may defer the custom domain, ads.txt and CLID through a
+      # dated window in monetization-bootstrap.json, since all three need a live
+      # URL to obtain. Without a CNAME the site deploys on the Pages address this
+      # repo is assigned, which is a real target but one no ad platform can
+      # verify. The window warns in the log on every run that uses it, and after
+      # its deadline this step refuses the deploy by itself.
       - name: Check the site can actually earn
         env:
           CUSTOM_DOMAIN: ${{ vars.CUSTOM_DOMAIN }}

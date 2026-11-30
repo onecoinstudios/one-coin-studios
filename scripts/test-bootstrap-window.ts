@@ -17,8 +17,11 @@
  *   - one valid window, which defers ads.txt and the channel id and nothing
  *     else, and which warns on the run that used it (the control: without it a
  *     gate that refused everything would pass every other case here)
- *   - a window with no domain, which cannot cover anything, because the ad
- *     console verifies the domain by loading the live site
+ *   - a window with no custom domain, which deploys on the Pages address and
+ *     defers all three inputs (the first-deploy posture)
+ *   - a window with no custom domain and no Pages address at all, which has
+ *     nowhere to publish and is refused
+ *   - a CNAME pointing at github.io, which is malformed and never deferred
  *   - a window whose deadline has passed
  *   - a deadline past the 21-day cap, so an extension has to be a visible commit
  *   - a placeholder reason, which says nothing about what is waited on
@@ -46,9 +49,10 @@ function usage(): void {
       "  bun run test:bootstrap",
       "",
       "  Runs the real check:monetization against a throwaway repo and asserts every",
-      "  edge of the first-deploy window: one valid window defers only ads.txt and",
-      "  the channel id, while a missing domain, an expired or over-long deadline, a",
-      "  placeholder reason, a placeholder ads.txt and a leftover window all fail.",
+      "  edge of the first-deploy window: a configured domain defers only ads.txt",
+      "  and the channel id, the Pages address defers all three, while no address at",
+      "  all, a malformed domain, an expired or over-long deadline, a placeholder",
+      "  reason, a placeholder ads.txt and a leftover window all fail.",
       "",
       "Exits 0 when every assertion passes, 1 when one fails, 2 on bad usage.",
     ].join("\n"),
@@ -111,10 +115,13 @@ function isoDay(offset: number): string {
  * on every run instead of only the one that asks for it.
  */
 function env(extra: Record<string, string> = {}): Record<string, string | undefined> {
-  const next: Record<string, string | undefined> = { ...process.env, NO_COLOR: "1", ...extra };
-  delete next.CUSTOM_DOMAIN;
-  if (!("GITHUB_ACTIONS" in extra)) delete next.GITHUB_ACTIONS;
-  return next;
+  const base: Record<string, string | undefined> = { ...process.env };
+  delete base.CUSTOM_DOMAIN;
+  // A checkout on a GitHub runner would otherwise supply the real repo slug and
+  // turn "no domain" into "the Pages address" in cases that want neither.
+  delete base.GITHUB_REPOSITORY;
+  if (!("GITHUB_ACTIONS" in extra)) delete base.GITHUB_ACTIONS;
+  return { ...base, NO_COLOR: "1", ...extra };
 }
 
 function run(extra: Record<string, string> = {}): Run {
@@ -203,7 +210,7 @@ try {
     open.out,
   );
   report(
-    "the domain itself is never deferred",
+    "a configured domain passes and is never deferred",
     /PASS\s+custom domain\s/.test(open.out) && open.out.includes(DOMAIN),
     open.out,
   );
@@ -217,17 +224,64 @@ try {
     warned.out,
   );
 
-  /* 3. A window cannot start without the domain. */
+  /* 3. No custom domain: the Pages address is the deploy target, and the window
+   *    defers all three inputs so the first deploy can hand out a URL. */
   prepare({ window: { deadline, reason: REASON } });
-  const noDomain = run();
+  const pagesHost = run({ GITHUB_REPOSITORY: "onecoinstudios/one-coin-studio" });
+  // The Pages address is what the workflow will publish to for this fixture's
+  // slug; the gate derives it rather than being told where the site lives.
   report(
-    "a window without a domain covers nothing",
-    noDomain.code === 1 && noDomain.out.includes("the domain comes first") && count(noDomain.out, "BOOTSTRAP") === 0,
-    noDomain.out,
+    "the Pages address is a real deploy target inside the window",
+    pagesHost.code === 0 &&
+      pagesHost.out.includes("https://onecoinstudios.github.io/one-coin-studio") &&
+      count(pagesHost.out, "BOOTSTRAP") === 3 &&
+      pagesHost.out.includes("3 of 3 deferred"),
+    pagesHost.out,
+  );
+  report(
+    "the deferred domain is still named as the thing to buy",
+    pagesHost.out.includes("no ad platform can verify"),
+    pagesHost.out,
   );
 
-  /* 4. The deadline has to close the window by itself. */
+  /* 3b. With no address at all there is nowhere to publish, so nothing is
+   *     deferrable: a window is permission for a deploy, not for a site with no
+   *     URL. */
+  prepare({ window: { deadline, reason: REASON } });
+  const noAddress = run();
+  report(
+    "a window with no address at all is refused",
+    noAddress.code === 1 &&
+      noAddress.out.includes("nowhere for the deploy to publish") &&
+      noAddress.out.includes("1 of 3 missing") &&
+      count(noAddress.out, "BOOTSTRAP") === 2,
+    noAddress.out,
+  );
+
+  /* 3c. Written and wrong is never deferrable: a github.io hostname in CNAME
+   *     would configure Pages for an address the ad console cannot verify. */
+  prepare({ domain: "onecoinstudios.github.io", window: { deadline, reason: REASON } });
+  const badDomain = run();
+  report(
+    "a github.io CNAME is refused inside an open window",
+    badDomain.code === 1 &&
+      badDomain.out.includes("an address you do not own") &&
+      badDomain.out.includes("1 of 3 missing") &&
+      count(badDomain.out, "BOOTSTRAP") === 2,
+    badDomain.out,
+  );
+
+  /* 4. The deadline has to close the window by itself — on a configured domain
+   *    and on the Pages address alike. */
   const yesterday = isoDay(-1);
+  prepare({ window: { deadline: yesterday, reason: REASON } });
+  const expiredPages = run({ GITHUB_REPOSITORY: "onecoinstudios/one-coin-studio" });
+  report(
+    "an expired window refuses the Pages-address deploy too",
+    expiredPages.code === 1 && expiredPages.out.includes(`the window closed on ${yesterday}`) && count(expiredPages.out, "BOOTSTRAP") === 0,
+    expiredPages.out,
+  );
+
   prepare({ domain: DOMAIN, window: { deadline: yesterday, reason: REASON } });
   const expired = run();
   report(

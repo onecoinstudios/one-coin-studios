@@ -82,15 +82,20 @@ bun run package:game games/<slug> --pin 0.9.0
 `--pin` moves the page to an earlier approved release and refuses a staged one.
 `dist/` carries every approved version, so a rollback ships no new game bytes.
 
-## First deploy: domain, then a dated window
+## First deploy: the Pages address, then a dated window
 
-The seller line in `ads.txt` only exists after the ad console verifies the
-domain, and it verifies the domain by loading the live site — so the order is
-fixed, and `check:monetization` enforces it:
+GitHub Pages gives this repo an address the moment the workflow publishes it —
+`https://onecoinstudios.github.io/one-coin-studios/` — and that address is the
+first deploy's target. `check:monetization` treats it as a real site with a real
+deployable origin, but not as one that can earn: no ad platform can verify a
+`github.io` hostname for your account, so it stays deferred until you own a
+domain. The seller line in `ads.txt` only exists after the ad console verifies
+the domain, and it verifies the domain by loading the live site — so the order
+is fixed, and the check enforces it:
 
-1. **Domain.** Commit `CNAME` with the bare hostname (or set the
-   `CUSTOM_DOMAIN` repo variable). This is never deferred: nothing can be
-   verified on an address that does not exist.
+1. **Address.** Without a `CNAME` (or `CUSTOM_DOMAIN`) the site deploys on the
+   Pages hostname. Commit `CNAME` with the bare hostname when you own one, and
+   Pages moves there.
 2. **Window.** Commit `monetization-bootstrap.json`:
 
    ```json
@@ -99,7 +104,8 @@ fixed, and `check:monetization` enforces it:
 
    The deadline must be at most 21 days out and the reason must say what is
    awaited. That deploy goes live with the ad SDK off and no seller declared: it
-   exists to give the console and Playgama a URL they can open. It earns
+   exists to give the console and Playgama a URL they can open, and it covers a
+   pending custom domain along with `ads.txt` and the channel id. It earns
    nothing, and the Actions log carries a warning on the run that used it.
 3. **Verify, then write.** Verify the domain in the ad console and commit
    `public/ads.txt`:
@@ -113,11 +119,12 @@ fixed, and `check:monetization` enforces it:
 4. **Close the window.** Delete `monetization-bootstrap.json`. Every later
    deploy must print "The deploy can earn".
 
-What a window never covers: a missing domain, an `ads.txt` that exists but is
-wrong (placeholder id, comments only, bad relation, bad tag id), a placeholder
-`CLID`, an expired deadline, one past the cap, or a leftover window after
-everything is set. "Not obtained yet" is the only deferrable state, so the
-bootstrap cannot become where a placeholder lives.
+What a window never covers: a repo with no Pages address to publish at all, a
+`CNAME` that is wrong (a `github.io` hostname, a URL, a placeholder), an
+`ads.txt` that exists but is wrong (placeholder id, comments only, bad relation,
+bad tag id), a placeholder `CLID`, an expired deadline, one past the cap, or a
+leftover window after everything is set. "Not obtained yet" is the only
+deferrable state, so the bootstrap cannot become where a placeholder lives.
 
 ## What runs on every push to `main`
 
