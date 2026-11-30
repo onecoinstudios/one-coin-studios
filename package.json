@@ -27,7 +27,8 @@
     "test:bootstrap": "bun scripts/test-bootstrap-window.ts",
     "test:help": "bun scripts/test-help.ts",
     "check:size": "bun scripts/check-size.ts",
-    "check:all": "bun scripts/check-all.ts"
+    "check:all": "bun scripts/check-all.ts",
+    "test:published": "bun scripts/test-published-build.ts"
   },
   "type": "module"
 }

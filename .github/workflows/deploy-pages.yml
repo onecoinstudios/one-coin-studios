@@ -196,6 +196,14 @@ jobs:
       - name: Test the card and ledger match
         run: bun run test:cards
 
+      # Nothing on main is approved, so this is the only step that ever builds a
+      # dist/ with a game in it: it approves a release in a throwaway copy with a
+      # fake reference, builds under the Pages base path, serves the result and
+      # fetches the play page, the build, its assets and the Bridge config beside
+      # it. A base-path or packaging defect fails here, not after a review.
+      - name: Test an approved build publishes intact
+        run: bun run test:published
+
       # Everything above proves the site is right; none of it proves the site is
       # paid. An empty CLID (ads off by design), no CNAME and no ads.txt all pass
       # every other check, and the deploy then goes live on an address no ad

@@ -23,6 +23,7 @@
  *   check:builds      every released build still matches its recorded digest
  *   check:cards     the studio page's cards match the slate and the ledger
  *   test:cards      an approved release with no slate entry is refused
+ *   test:published  an approved build is served intact under the Pages base path
  *   check:monetization  the deploy can earn: domain, ads.txt, channel id
  *   check:size      dist/ fits the fixed 25 MB deploy budget
  *
@@ -71,6 +72,10 @@ const CHAIN: Step[] = [
     what: "an approved release whose slug is not on the slate is refused",
   },
   {
+    script: "test:published",
+    what: "an approved build, its assets and its Bridge config resolve under the Pages base path",
+  },
+  {
     script: "check:monetization",
     what: "the deploy can earn: custom domain, ads.txt, Playgama channel id",
   },
@@ -91,7 +96,7 @@ function usage(): void {
       bold("Usage"),
       "  bun run check:all",
       "",
-      "  Runs the thirteen verification steps a push would run, in the same order,",
+      "  Runs the fourteen verification steps a push would run, in the same order,",
       "  and stops at the first one that fails.",
       "  check:size is skipped when there is no dist/ to measure.",
       "",
