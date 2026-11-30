@@ -15,7 +15,7 @@
  *   check:games       every build folder is submittable to Playgama
  *   test:approval     an unapproved build cannot reach dist/
  *   test:gate-cache   a skipped browser pass is keyed on the build and the gate
- *   test:runtime      a build whose ads cannot complete never passes the gate
+ *   test:runtime      a build whose ads cannot complete never passes, on desktop or on a phone
  *   test:play-ads     the built play page hands the game to the ads wrap host
  *   test:bootstrap    the first-deploy window closes on its own
  *   test:help         every command still answers --help and refuses what it does not know
@@ -48,7 +48,10 @@ const CHAIN: Step[] = [
   { script: "check:games", what: "every build folder is submittable to Playgama" },
   { script: "test:approval", what: "an unapproved build cannot reach dist/" },
   { script: "test:gate-cache", what: "a skipped browser pass is keyed on the build and the gate" },
-  { script: "test:runtime", what: "a build whose interstitial or rewarded ad cannot complete is refused" },
+  {
+    script: "test:runtime",
+    what: "a build whose interstitial or rewarded ad cannot complete on desktop or on a phone is refused",
+  },
   {
     script: "test:play-ads",
     what: "the built play page gives the game platform_id=standalone and the ads host the channel id, game id and frame origin",

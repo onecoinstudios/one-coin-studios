@@ -16,6 +16,11 @@
  * changed build is a new digest; an upgraded browser or an edited probe is a new
  * harness, which invalidates every entry at once. Either way it gates in full.
  *
+ * A cached pass covers both viewports the gate runs — a desktop window and a
+ * phone viewport with touch — because a build only earns if it passes both. An
+ * entry remembered before the phone pass existed has a different harness and so
+ * can never vouch for it.
+ *
  * build-ledger.ts is in the harness because it is where the digest comes from:
  * if folderDigest starts hashing or ignoring something else, the old digests no
  * longer name the same bytes, and every verdict recorded under them is about a

@@ -39,7 +39,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 
 import { openGateCache, type GateCacheEntry } from "./lib/gate-cache.ts";
-import { gateArchive, type GateResult } from "./lib/runtime-gate.ts";
+import { PHONE_VIEWPORT_LABEL, gateArchive, type GateResult } from "./lib/runtime-gate.ts";
 import {
   BUILDS_DIR,
   archiveContentsDigest,
@@ -149,9 +149,9 @@ function usage(): void {
       "",
       "A packaged archive is also unpacked, served and loaded in headless Chrome as",
       "a fake Playgama platform: Bridge must initialise, the game must send",
-      "game_ready, and an interstitial and a rewarded ad must both complete. Any",
-      "failure leaves no archive behind. Needs Chrome/Chromium (set CHROME_PATH to",
-      "choose one).",
+      "game_ready, and an interstitial and a rewarded ad must both complete — in a",
+      "desktop window and again at a phone viewport with touch. Any failure leaves",
+      "no archive behind. Needs Chrome/Chromium (set CHROME_PATH to choose one).",
       "",
       "Exits 0 when every folder is submittable, 1 when a check fails.",
     ].join("\n"),
@@ -497,41 +497,55 @@ function buildArchive(
   return { code: 0, archive };
 }
 
-/** The runtime and revenue gates, reported like any other check. */
+/**
+ * The runtime and revenue gates, reported like any other check — once per
+ * viewport, because a build has to boot and earn on a phone as well as on a
+ * desktop window.
+ */
 function printGate(label: string, result: GateResult): void {
-  const ready = Boolean(result.probe?.ready);
-  const revenue = result.revenue;
-  const timing = dim(
-    result.probe?.platform
-      ? `  (${result.probe.platform}, ${result.durationMs} ms)`
-      : `  (${result.durationMs} ms)`,
-  );
-  console.log(`${ready ? green("PASS") : red("FAIL")}  Runtime: Bridge initialises and game_ready fires${timing}`);
-
-  if (!ready) {
+  if (result.passes.length === 0) {
+    console.log(
+      `${red("FAIL")}  Runtime: Bridge initialises and game_ready fires${dim(`  (${result.durationMs} ms)`)}`,
+    );
     console.log(`      ${yellow(label)}  ${result.reason ?? "unknown failure"}`);
-    for (const error of (result.probe?.errors ?? []).slice(0, 5)) {
-      console.log(`      ${yellow("script error")}  ${error}`);
-    }
+    return;
   }
 
-  // The revenue path: a staged build that cannot show an ad cannot earn. On a
-  // pass, print the states so the log shows the ads actually ran.
-  if (revenue) {
+  for (const pass of result.passes) {
+    const where = pass.viewport === "desktop" ? "" : ` (${pass.viewport})`;
+    const platform = pass.probe?.platform;
+    const ready = Boolean(pass.probe?.ready);
+    const timing = dim(`  (${platform ? `${platform}, ` : ""}${pass.durationMs} ms)`);
+
+    console.log(
+      `${ready ? green("PASS") : red("FAIL")}  Runtime${where}: Bridge initialises and game_ready fires${timing}`,
+    );
+    if (!ready) {
+      console.log(`      ${yellow(label)}  ${pass.reason ?? "unknown failure"}`);
+      for (const error of (pass.probe?.errors ?? []).slice(0, 5)) {
+        console.log(`      ${yellow("script error")}  ${error}`);
+      }
+    }
+
+    // The revenue path: a staged build that cannot show an ad cannot earn. On a
+    // pass, print the states so the log shows the ads actually ran.
+    const revenue = pass.revenue;
+    if (!revenue) continue;
+
     const detail = revenue.ok
-      ? `  (${result.probe?.platform ?? "platform"} — interstitial ${revenue.interstitial.join(
+      ? `  (${platform ?? "platform"} — interstitial ${revenue.interstitial.join(
           " → ",
         )}; rewarded ${revenue.rewarded.join(" → ")})`
-      : `  (${result.probe?.platform ?? "no platform"})`;
+      : `  (${platform ?? "no platform"})`;
     console.log(
-      `${revenue.ok ? green("PASS") : red("FAIL")}  Revenue: interstitial and rewarded ads complete${dim(detail)}`,
+      `${revenue.ok ? green("PASS") : red("FAIL")}  Revenue${where}: interstitial and rewarded ads complete${dim(detail)}`,
     );
     if (!revenue.ok) {
       console.log(`      ${yellow(label)}  ${revenue.reason ?? "the ad path did not complete"}`);
     }
   }
 
-  if (!ready || !revenue?.ok) {
+  if (!result.ok) {
     for (const exception of result.exceptions.slice(0, 5)) {
       console.log(`      ${yellow("uncaught")}  ${exception}`);
     }
@@ -551,8 +565,11 @@ function printGate(label: string, result: GateResult): void {
 function printCachedGate(cached: GateCacheEntry): void {
   const when = `${cached.at}, ${cached.platform ?? "browser"}`;
   const note = dim(`  (cached — unchanged build, passed ${when})`);
+  const same = dim("  (same run)");
   console.log(`${green("PASS")}  Runtime: Bridge initialises and game_ready fires${note}`);
-  console.log(`${green("PASS")}  Revenue: interstitial and rewarded ads complete${dim("  (same run)")}`);
+  console.log(`${green("PASS")}  Revenue: interstitial and rewarded ads complete${same}`);
+  console.log(`${green("PASS")}  Runtime (${PHONE_VIEWPORT_LABEL}): Bridge initialises and game_ready fires${same}`);
+  console.log(`${green("PASS")}  Revenue (${PHONE_VIEWPORT_LABEL}): interstitial and rewarded ads complete${same}`);
 }
 
 /* ------------------------------- release ------------------------------- */

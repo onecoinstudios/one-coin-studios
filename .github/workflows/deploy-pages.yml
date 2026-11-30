@@ -90,13 +90,16 @@ jobs:
       # ads actually execute, and that check was added the hard way: a build
       # passed review-shaped checks while its ad path had never been asked for
       # an ad. Its failure modes were proven by hand and left nothing behind,
-      # so this fixture builds seven throwaway games around the real Bridge SDK
+      # so this fixture builds eight throwaway games around the real Bridge SDK
       # — one whose ads work, one with interstitials disabled in its config, one
       # with rewarded disabled, one whose game code stubs the interstitial call,
-      # one whose game code stubs the rewarded call, and one each whose
-      # interstitial or rewarded fallback names a placement the platform never
-      # declared — and requires the first to pass with both ad state sequences
-      # and the other six to be refused, with no archive left.
+      # one whose game code stubs the rewarded call, one each whose interstitial
+      # or rewarded fallback names a placement the platform never declared, and
+      # one whose interstitial is a no-op only on a phone — and requires the
+      # first to pass with both ad state sequences and the other seven to be
+      # refused, with no archive left. Every build runs twice in one browser: a
+      # desktop window, then a phone viewport with touch, and the phone-only
+      # case is what proves the second pass can refuse on its own.
       # The runner image has Chrome, so the check runs; without a browser the
       # fixture skips rather than failing the deploy.
       - name: Test the revenue gate refuses broken ads

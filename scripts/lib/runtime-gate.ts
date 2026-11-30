@@ -25,6 +25,12 @@
  * that can show ads, so an interstitial and a rewarded ad run Bridge's own
  * advertisement module, ad state machine, pause and audio handling. If either
  * errors, fails or never completes, the gate fails.
+ *
+ * That run happens twice in the same browser: once in a desktop window, then
+ * again at a phone viewport with touch. Playgama traffic is mostly mobile, and
+ * a build that only boots — or only shows an ad — at desktop size is one the
+ * studio cannot earn from, so each pass has to initialise Bridge, send
+ * game_ready and complete both ads on its own.
  */
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -322,14 +328,31 @@ export type RevenueCheck = {
   requested: string[];
 };
 
-export type GateResult = {
+/** One viewport's run of the gate, start to finish. */
+export type GatePass = {
+  /** Which emulation it ran under: "desktop", or the phone's size and touch. */
+  viewport: string;
   ok: boolean;
   probe: ProbeState | null;
+  /** Null when the build never became ready, so no ad could be shown. */
+  revenue: RevenueCheck | null;
+  /** Why this pass failed before any ad could run, or null. */
+  reason: string | null;
+  durationMs: number;
+};
+
+export type GateResult = {
+  ok: boolean;
+  /** Every viewport that ran, desktop first. Empty when no browser was found. */
+  passes: GatePass[];
+  /** The desktop pass, mirrored for callers that only need one answer. */
+  probe: ProbeState | null;
+  /** The desktop pass's ads, mirrored the same way. */
+  revenue: RevenueCheck | null;
+  /** The first failure, for a caller that reports a single line. */
   reason: string | null;
   exceptions: string[];
   externalRequests: string[];
-  /** Null when the build never became ready, so no ad could be shown. */
-  revenue: RevenueCheck | null;
   durationMs: number;
 };
 
@@ -493,6 +516,17 @@ export type GateOptions = { timeoutMs?: number; label?: string };
 
 /** How long one ad gets to reach a terminal state, in ms. */
 const AD_TIMEOUT_MS = 6000;
+
+/**
+ * The phone the second pass emulates: a common handset in portrait, at a device
+ * pixel ratio that forces its layout, with touch enabled. Playgama traffic is
+ * mostly mobile, and a build that only boots — or only shows an ad — in a
+ * desktop window is one the studio cannot earn from.
+ */
+export const PHONE_VIEWPORT = { width: 390, height: 844, deviceScaleFactor: 3 };
+
+/** Display name of that pass, shared by the gate's log lines. */
+export const PHONE_VIEWPORT_LABEL = `phone ${PHONE_VIEWPORT.width} × ${PHONE_VIEWPORT.height}, touch`;
 
 /**
  * Show both ad types against the fake platform and report what happened.
@@ -679,6 +713,7 @@ export async function gateArchive(archivePath: string, options: GateOptions = {}
   const started = Date.now();
   const result: GateResult = {
     ok: false,
+    passes: [],
     probe: null,
     reason: null,
     exceptions: [],
@@ -775,15 +810,16 @@ export async function gateArchive(archivePath: string, options: GateOptions = {}
       return result;
     }
 
-    cdp = await Cdp.connect(wsUrl);
-    const created = await cdp.send("Target.createTarget", { url: "about:blank" });
-    const attached = await cdp.send("Target.attachToTarget", {
+    const devtools = await Cdp.connect(wsUrl);
+    cdp = devtools;
+    const created = await devtools.send("Target.createTarget", { url: "about:blank" });
+    const attached = await devtools.send("Target.attachToTarget", {
       targetId: created.targetId,
       flatten: true,
     });
     const sessionId = attached.sessionId as string;
 
-    cdp.onMessage((message) => {
+    devtools.onMessage((message) => {
       if (message.sessionId !== sessionId) return;
       if (message.method === "Runtime.exceptionThrown") {
         const details = (message.params as Json)?.exceptionDetails as Json | undefined;
@@ -796,82 +832,145 @@ export async function gateArchive(archivePath: string, options: GateOptions = {}
         const url = ((message.params as Json)?.request as Json)?.url as string;
         if (typeof url !== "string") return;
         if (/^(http:\/\/127\.0\.0\.1:|data:|blob:|about:|chrome-extension:)/.test(url)) return;
+        // The phone pass reloads the same page, so the same URL is seen twice;
+        // it is one request the build makes, not two.
+        if (result.externalRequests.includes(url)) return;
         result.externalRequests.push(url);
       }
     });
 
-    await cdp.send("Page.enable", {}, sessionId);
-    await cdp.send("Runtime.enable", {}, sessionId);
-    await cdp.send("Network.enable", {}, sessionId);
-    await cdp.send("Page.navigate", { url: pageUrl }, sessionId);
-    const navigatedAt = Date.now();
+    await devtools.send("Page.enable", {}, sessionId);
+    await devtools.send("Runtime.enable", {}, sessionId);
+    await devtools.send("Network.enable", {}, sessionId);
 
-    // Poll the probe until the game reports ready or the deadline passes.
-    const deadline = Date.now() + timeoutMs;
-    let probe: ProbeState = { ...EMPTY_PROBE };
-    while (Date.now() < deadline) {
-      const evaluated = await cdp
-        .send(
-          "Runtime.evaluate",
-          { expression: "JSON.stringify(window.__probe || null)", returnByValue: true },
+    /**
+     * One viewport, start to finish: navigate (under emulation when asked), wait
+     * for game_ready, then drive both ads. The probe lives on the document, so
+     * every pass starts with a fresh one and records its own verdict.
+     */
+    const runPass = async (viewport: string, asPhone: boolean): Promise<GatePass> => {
+      const passStarted = Date.now();
+
+      if (asPhone) {
+        await devtools.send(
+          "Emulation.setDeviceMetricsOverride",
+          { ...PHONE_VIEWPORT, mobile: true },
           sessionId,
-        )
-        .catch(() => null);
+        );
+        await devtools.send(
+          "Emulation.setTouchEmulationEnabled",
+          { enabled: true, maxTouchPoints: 5 },
+          sessionId,
+        );
+      }
 
-      const value = (evaluated?.result as Json | undefined)?.value;
-      if (typeof value === "string" && value !== "null") {
-        try {
-          const parsed = JSON.parse(value) as Partial<ProbeState>;
-          probe = {
-            hasBridge: Boolean(parsed.hasBridge),
-            initialized: Boolean(parsed.initialized),
-            ready: Boolean(parsed.ready),
-            platform: parsed.platform ?? null,
-            errors: Array.isArray(parsed.errors) ? parsed.errors.map(String) : [],
-          };
-          if (probe.ready) break;
-          // A missing Bridge script is not something more waiting will fix.
-          if (!probe.hasBridge && Date.now() - navigatedAt > 6000) break;
-        } catch {
-          /* the probe is not there yet */
+      await devtools.send("Page.navigate", { url: pageUrl }, sessionId);
+      const navigatedAt = Date.now();
+
+      // Poll the probe until the game reports ready or the deadline passes.
+      let probe: ProbeState = { ...EMPTY_PROBE };
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        const evaluated = await devtools
+          .send(
+            "Runtime.evaluate",
+            { expression: "JSON.stringify(window.__probe || null)", returnByValue: true },
+            sessionId,
+          )
+          .catch(() => null);
+
+        const value = (evaluated?.result as Json | undefined)?.value;
+        if (typeof value === "string" && value !== "null") {
+          try {
+            const parsed = JSON.parse(value) as Partial<ProbeState>;
+            probe = {
+              hasBridge: Boolean(parsed.hasBridge),
+              initialized: Boolean(parsed.initialized),
+              ready: Boolean(parsed.ready),
+              platform: parsed.platform ?? null,
+              errors: Array.isArray(parsed.errors) ? parsed.errors.map(String) : [],
+            };
+            if (probe.ready) break;
+            // A missing Bridge script is not something more waiting will fix.
+            if (!probe.hasBridge && Date.now() - navigatedAt > 6000) break;
+          } catch {
+            /* the probe is not there yet */
+          }
         }
+        await Bun.sleep(120);
       }
-      await Bun.sleep(120);
-    }
 
-    result.probe = probe;
+      if (!probe.ready) {
+        let reason: string;
+        if (!probe.hasBridge) {
+          reason = "window.bridge never appeared — the Bridge script is missing or did not load";
+        } else if (!probe.initialized) {
+          reason = "bridge.initialize() never resolved — the game may be stuck waiting on a platform";
+        } else {
+          reason = "Bridge initialised but the game never sent game_ready, so the platform waits forever";
+        }
+        // A qa_tool build that never initialises is usually the handshake not
+        // landing, which is a harness fault rather than the build's — say so.
+        const handshakes = await devtools
+          .send(
+            "Runtime.evaluate",
+            { expression: "String(window.__gatePlatform ? window.__gatePlatform.handshakes : 0)", returnByValue: true },
+            sessionId,
+          )
+          .then((value) => (value?.result as Json | undefined)?.value)
+          .catch(() => null);
+        if (handshakes === "0") reason += " (the fake platform never received Bridge's initialize handshake)";
 
-    if (!probe.ready) {
-      if (!probe.hasBridge) {
-        result.reason = "window.bridge never appeared — the Bridge script is missing or did not load";
-      } else if (!probe.initialized) {
-        result.reason = "bridge.initialize() never resolved — the game may be stuck waiting on a platform";
-      } else {
-        result.reason = "Bridge initialised but the game never sent game_ready, so the platform waits forever";
+        return {
+          viewport,
+          ok: false,
+          probe,
+          reason,
+          revenue: {
+            ok: false,
+            reason: "no ad can be shown until the game is ready",
+            interstitial: [],
+            rewarded: [],
+            requested: [],
+          },
+          durationMs: Date.now() - passStarted,
+        };
       }
-      // A qa_tool build that never initialises is usually the handshake not
-      // landing, which is a harness fault rather than the build's — say so.
-      const handshakes = await cdp
-        .send(
-          "Runtime.evaluate",
-          { expression: "String(window.__gatePlatform ? window.__gatePlatform.handshakes : 0)", returnByValue: true },
-          sessionId,
-        )
-        .then((value) => (value?.result as Json | undefined)?.value)
-        .catch(() => null);
-      if (handshakes === "0") result.reason += " (the fake platform never received Bridge's initialize handshake)";
-      result.revenue = {
-        ok: false,
-        reason: "no ad can be shown until the game is ready",
-        interstitial: [],
-        rewarded: [],
-        requested: [],
+
+      const revenue = await exerciseAds(devtools, sessionId, probe, result);
+      return {
+        viewport,
+        ok: revenue.ok,
+        probe,
+        reason: null,
+        revenue,
+        durationMs: Date.now() - passStarted,
       };
+    };
+
+    // Desktop first. A build that cannot boot in a plain window is not worth
+    // reloading on a phone: it is the same failure, and the report should name
+    // the pass that broke first.
+    const desktop = await runPass("desktop", false);
+    result.passes.push(desktop);
+    result.probe = desktop.probe;
+    result.revenue = desktop.revenue;
+    if (!desktop.ok) {
+      result.reason = desktop.reason ?? desktop.revenue?.reason ?? null;
       return result;
     }
 
-    result.revenue = await exerciseAds(cdp, sessionId, probe, result);
-    result.ok = result.revenue.ok;
+    // Then the same build on a phone, in the same browser — emulated metrics and
+    // touch, a reload, and the identical contract. Most Playgama traffic is
+    // mobile, so a build that only boots or only shows ads in a desktop window
+    // is one the studio cannot earn from.
+    const phone = await runPass(PHONE_VIEWPORT_LABEL, true);
+    result.passes.push(phone);
+    result.ok = phone.ok;
+    if (!phone.ok) {
+      const why = phone.reason ?? phone.revenue?.reason ?? "the phone pass did not complete";
+      result.reason = `at the phone viewport (${PHONE_VIEWPORT.width} × ${PHONE_VIEWPORT.height}, touch): ${why}`;
+    }
     return result;
   } catch (error) {
     result.reason = (error as Error).message;
