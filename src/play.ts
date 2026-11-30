@@ -78,8 +78,11 @@ function mountGame(buildUrl: string, gameId: string, version: string, isStaged: 
   frame.title = `${gameId} — build ${version || "unversioned"}`;
   frame.dataset.build = version;
   frame.dataset.staged = isStaged ? "true" : "false";
+  // Only tokens Chrome recognises: an unknown one is ignored but logs
+  // "Unrecognized feature" on every play page. Pointer lock is not one of the
+  // permissions-policy features Chrome exposes, so it is not listed.
   frame.allow =
-    "fullscreen; autoplay; gamepad; gyroscope; accelerometer; clipboard-read; clipboard-write; encrypted-media; picture-in-picture; screen-wake-lock; pointer-lock";
+    "fullscreen; autoplay; gamepad; gyroscope; accelerometer; clipboard-read; clipboard-write; encrypted-media; picture-in-picture; screen-wake-lock";
   stage?.appendChild(frame);
 
   if (!CLID) return; // No channel yet: playable, ads off, no third-party scripts.

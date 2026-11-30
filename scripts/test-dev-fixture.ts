@@ -14,7 +14,9 @@
  * So this serves the real dev server, opens the play page, and reads the page
  * back: the frame points at games/<slug>/index.html with no platform_id, the
  * Bridge inside it reports the mock platform, the game reaches "playing", and
- * the page logged no console errors and asked playgama.com for nothing. Mock,
+ * the page logged no console warnings or errors and asked playgama.com for
+ * nothing. The warning half catches an iframe allow token Chrome does not
+ * recognise, which is otherwise one log line per play page and easy to miss. Mock,
  * not standalone, is the point: with no wrap host there is nothing to answer a
  * standalone frame, so the mock platform is what keeps the game playable.
  *
@@ -41,7 +43,8 @@ function usage(): void {
       "  Serves the real vite dev server, opens play/?game=test-build and asserts",
       "  the page mounts games/test-build in the iframe — the DEV_BUILDS path no",
       "  release, gate or deploy ever touches — with Bridge on the mock platform,",
-      "  the game reaching play, no console errors and no playgama.com requests.",
+      "  the game reaching play, no console warnings or errors, and no",
+      "  playgama.com requests.",
       "  Skips, exit 0, when there is no Chrome or Chromium to run the page in.",
       "",
       "Exits 0 when the dev lane mounts the fixture, 1 when it does not, 2 on bad",
@@ -188,10 +191,25 @@ try {
   const sessionId = attached.sessionId as string;
 
   const consoleErrors: string[] = [];
+  const consoleWarnings: string[] = [];
   const playgama: string[] = [];
 
   cdp.onMessage((message) => {
     if (message.sessionId !== sessionId) return;
+
+    // Chrome reports an iframe allow token it does not recognise through the Log
+    // domain, not console.*: without this the page looks clean while DevTools
+    // shows "Unrecognized feature" on every load.
+    if (message.method === "Log.entryAdded") {
+      const params = (message.params ?? {}) as Record<string, unknown>;
+      const entry = (params.entry ?? {}) as Record<string, unknown>;
+      const level = String(entry.level ?? "");
+      const text = String(entry.text ?? "");
+      if (!text) return;
+      if (level === "error") consoleErrors.push(text);
+      else if (level === "warning") consoleWarnings.push(text);
+      return;
+    }
 
     if (message.method === "Network.requestWillBeSent") {
       const params = (message.params ?? {}) as Record<string, unknown>;
@@ -202,7 +220,8 @@ try {
 
     if (message.method === "Runtime.consoleAPICalled") {
       const params = (message.params ?? {}) as Record<string, unknown>;
-      if (params.type !== "error") return;
+      const kind = params.type;
+      if (kind !== "error" && kind !== "warning") return;
       const args = Array.isArray(params.args) ? params.args : [];
       const text = args
         .map((arg) => {
@@ -210,12 +229,14 @@ try {
           return String(entry.value ?? entry.description ?? "");
         })
         .join(" ");
-      if (text) consoleErrors.push(text);
+      if (!text) return;
+      (kind === "error" ? consoleErrors : consoleWarnings).push(text);
     }
   });
 
   await cdp.send("Page.enable", {}, sessionId);
   await cdp.send("Runtime.enable", {}, sessionId);
+  await cdp.send("Log.enable", {}, sessionId);
   await cdp.send("Network.enable", {}, sessionId);
   // The page's fonts are third-party and irrelevant: blocking them keeps the run
   // identical offline and stops anything waiting on the network.
@@ -263,6 +284,7 @@ try {
       `state  ${JSON.stringify(state)}`,
       playgama.length > 0 ? `playgama  ${playgama.join(", ")}` : "",
       consoleErrors.length > 0 ? `console  ${consoleErrors.slice(-4).join(" | ")}` : "",
+      consoleWarnings.length > 0 ? `warnings  ${consoleWarnings.slice(-4).join(" | ")}` : "",
     ]
       .filter(Boolean)
       .join("\n");
@@ -308,6 +330,11 @@ try {
     them(),
   );
   report("the page logged no console errors", consoleErrors.length === 0, them());
+  report(
+    "the page logged no console warnings, so the frame's allow list is clean",
+    consoleWarnings.length === 0,
+    them(),
+  );
 } finally {
   try {
     cdp?.close();
