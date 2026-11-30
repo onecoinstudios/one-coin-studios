@@ -152,7 +152,7 @@ const FAKE_PLATFORM_ID = "qa_tool";
  */
 const PLATFORM_HOST = `<script>(function(){
   var SOURCE = "gate-platform";
-  var host = window.__gatePlatform = { id: "qa_tool", handshakes: 0, storage: {}, requests: [], errors: [], replies: 0, rejections: 0, placements: { interstitial: [], rewarded: [] } };
+  var host = window.__gatePlatform = { id: "qa_tool", handshakes: 0, storage: {}, requests: [], errors: [], replies: 0, rejections: 0, refused: [], placements: { interstitial: [], rewarded: [] } };
 
   function post(message){
     try {
@@ -245,6 +245,7 @@ const PLATFORM_HOST = `<script>(function(){
         host.requests.push({ action: action, placement: placement });
         if (typeof placement === "string" && placement !== "" && declared.length > 0 && declared.indexOf(placement) < 0) {
           host.rejections += 1;
+          host.refused.push({ action: action, placement: placement });
           ad(action, "failed");
           return;
         }
@@ -542,6 +543,43 @@ async function exerciseAds(
     return last;
   };
 
+  /**
+   * The placement the fake platform refused for one ad type, with the ids the
+   * build did declare. A real platform was set up for named placements and
+   * refuses anything else, so naming the refused id — and what was declared
+   * instead — is what tells a studio which line of its config to fix.
+   */
+  const refusalFor = async (
+    action: "interstitial" | "reward",
+  ): Promise<{ placement: string; declared: string[] } | null> => {
+    const host = (await evaluate(
+      "JSON.stringify((window.__gatePlatform && { refused: window.__gatePlatform.refused, placements: window.__gatePlatform.placements }) || null)",
+    )) as
+      | {
+          refused: Array<{ action: string; placement: string }>;
+          placements: { interstitial: string[]; rewarded: string[] };
+        }
+      | null;
+    const refused = (host?.refused ?? []).find((entry) => entry.action === action);
+    if (!refused) return null;
+    const declared = action === "interstitial" ? host?.placements.interstitial : host?.placements.rewarded;
+    return { placement: String(refused.placement), declared: declared ?? [] };
+  };
+
+  /** Why an ad failed: the refused placement when there was one, else the cost. */
+  const failureReason = (
+    ad: string,
+    refusal: { placement: string; declared: string[] } | null,
+    otherwise: string,
+  ): string => {
+    if (!refusal) return `${ad} ended in failed — ${otherwise}`;
+    const declared =
+      refusal.declared.length > 0
+        ? `it declared: ${refusal.declared.join(", ")}`
+        : "it declared no placements";
+    return `${ad} ended in failed — the platform refused the placement "${refusal.placement}", which the build never declared (${declared})`;
+  };
+
   const before = result.exceptions.length;
 
   await evaluate(ADS_INTERSTITIAL);
@@ -558,7 +596,14 @@ async function exerciseAds(
     };
   }
   if (report.interstitial.includes("failed")) {
-    return { ...report, reason: "the interstitial ended in failed — a player would see no ad and the studio would earn nothing" };
+    return {
+      ...report,
+      reason: failureReason(
+        "the interstitial",
+        await refusalFor("interstitial"),
+        "a player would see no ad and the studio would earn nothing",
+      ),
+    };
   }
   if (!report.interstitial.includes("closed")) {
     return {
@@ -579,7 +624,14 @@ async function exerciseAds(
     };
   }
   if (report.rewarded.includes("failed")) {
-    return { ...report, reason: "the rewarded ad ended in failed — a player who watched it would get nothing" };
+    return {
+      ...report,
+      reason: failureReason(
+        "the rewarded ad",
+        await refusalFor("reward"),
+        "a player who watched it would get nothing",
+      ),
+    };
   }
   if (!report.rewarded.includes("rewarded")) {
     return {

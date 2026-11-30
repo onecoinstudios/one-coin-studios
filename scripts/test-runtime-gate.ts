@@ -248,19 +248,22 @@ const CASES: Case[] = [
   },
   // The platform refuses the placement instead of playing it, so Bridge emits
   // failed. Only the exact reason proves the gate read that state: falling
-  // through to another branch names a different reason and fails here.
+  // through to another branch names a different reason and fails here. The
+  // reason has to name the refused id — a studio reading "ended in failed"
+  // alone cannot tell which placement to fix.
   {
     slug: "unknown-interstitial-placement",
     config: CONFIG_UNKNOWN_INTERSTITIAL,
     reason:
-      /the interstitial ended in failed — a player would see no ad and the studio would earn nothing/,
+      /the interstitial ended in failed — the platform refused the placement "level_completed_v2", which the build never declared \(it declared: level_completed\)/,
   },
   // The interstitial uses its declared placement and completes, so the only
   // thing left to fail is the rewarded ad's unknown placement.
   {
     slug: "unknown-rewarded-placement",
     config: CONFIG_UNKNOWN_REWARDED,
-    reason: /the rewarded ad ended in failed — a player who watched it would get nothing/,
+    reason:
+      /the rewarded ad ended in failed — the platform refused the placement "level_end_v2", which the build never declared \(it declared: level_end\)/,
   },
 ];
 
