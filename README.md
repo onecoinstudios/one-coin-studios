@@ -111,7 +111,7 @@ bootstrap cannot become where a placeholder lives.
 
 | step | proves |
 | --- | --- |
-| `check:games` | every build folder is submittable (Bridge runs in Chrome at desktop size and on a phone viewport, both ads complete) |
+| `check:games` | every build folder is submittable (Bridge runs in Chrome at desktop size, then as a phone — viewport, touch and user agent — and both ads complete in each) |
 | `test:approval` | a staged build cannot reach `dist/`, `--pin` or the page |
 | `test:gate-cache` | a skipped browser pass is keyed on the build and the gate |
 | `test:runtime` | a build whose interstitial or rewarded ad cannot complete on desktop or on a phone is refused (skips without a browser) |

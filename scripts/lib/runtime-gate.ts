@@ -27,10 +27,12 @@
  * errors, fails or never completes, the gate fails.
  *
  * That run happens twice in the same browser: once in a desktop window, then
- * again at a phone viewport with touch. Playgama traffic is mostly mobile, and
- * a build that only boots — or only shows an ad — at desktop size is one the
- * studio cannot earn from, so each pass has to initialise Bridge, send
- * game_ready and complete both ads on its own.
+ * again as a phone — viewport, touch and a mobile user agent carrying the
+ * running Chrome's own version, so a build that branches on either cannot keep
+ * its desktop path. Playgama traffic is mostly mobile, and a build that only
+ * boots — or only shows an ad — on a desktop is one the studio cannot earn from,
+ * so each pass has to initialise Bridge, send game_ready and complete both ads on
+ * its own.
  */
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -528,6 +530,34 @@ export const PHONE_VIEWPORT = { width: 390, height: 844, deviceScaleFactor: 3 };
 /** Display name of that pass, shared by the gate's log lines. */
 export const PHONE_VIEWPORT_LABEL = `phone ${PHONE_VIEWPORT.width} × ${PHONE_VIEWPORT.height}, touch`;
 
+/** The phone the second pass claims to be, built from the browser running it. */
+type PhoneIdentity = { userAgent: string; major: string };
+
+/**
+ * Work out the phone identity from the Chrome that is actually running the
+ * gate, rather than a hardcoded version that drifts from it.
+ *
+ * Emulating a viewport and touch is not enough on its own: a build that branches
+ * on `navigator.userAgent` or `navigator.userAgentData.mobile` would keep taking
+ * its desktop path at phone size and pass a phone pass it never really ran. The
+ * version lives in `Browser.getVersion`, whose product reads like
+ * "Chrome/142.0.7444.60" ("HeadlessChrome/..." here), so the mobile string can
+ * carry the same major as the browser underneath.
+ */
+async function phoneIdentity(devtools: Cdp): Promise<PhoneIdentity> {
+  const info = await devtools.send("Browser.getVersion");
+  const product = String((info.product as string | undefined) ?? "");
+  const desktop = String((info.userAgent as string | undefined) ?? "");
+  const major = product.match(/\/(\d+)\./)?.[1] ?? desktop.match(/Chrome\/(\d+)/)?.[1];
+  if (!major) {
+    throw new Error("could not read the browser version to build a phone user agent");
+  }
+  return {
+    major,
+    userAgent: `Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Mobile Safari/537.36`,
+  };
+}
+
 /**
  * Show both ad types against the fake platform and report what happened.
  *
@@ -848,10 +878,13 @@ export async function gateArchive(archivePath: string, options: GateOptions = {}
      * for game_ready, then drive both ads. The probe lives on the document, so
      * every pass starts with a fresh one and records its own verdict.
      */
-    const runPass = async (viewport: string, asPhone: boolean): Promise<GatePass> => {
+    const runPass = async (viewport: string, phone?: PhoneIdentity): Promise<GatePass> => {
       const passStarted = Date.now();
 
-      if (asPhone) {
+      // A phone is the size, the touch, and the user agent: emulating two of the
+      // three lets a UA branch keep the desktop path and pass for the wrong
+      // reason.
+      if (phone) {
         await devtools.send(
           "Emulation.setDeviceMetricsOverride",
           { ...PHONE_VIEWPORT, mobile: true },
@@ -860,6 +893,37 @@ export async function gateArchive(archivePath: string, options: GateOptions = {}
         await devtools.send(
           "Emulation.setTouchEmulationEnabled",
           { enabled: true, maxTouchPoints: 5 },
+          sessionId,
+        );
+        await devtools.send(
+          "Emulation.setUserAgentOverride",
+          {
+            userAgent: phone.userAgent,
+            platform: "Linux armv8l",
+            acceptLanguage: "en-US,en;q=0.9",
+            // Client Hints are how a modern build asks "is this a phone?";
+            // without them userAgentData still reports a desktop browser.
+            userAgentMetadata: {
+              brands: [
+                { brand: "Chromium", version: phone.major },
+                { brand: "Google Chrome", version: phone.major },
+                { brand: "Not.A/Brand", version: "99" },
+              ],
+              fullVersionList: [
+                { brand: "Chromium", version: `${phone.major}.0.0.0` },
+                { brand: "Google Chrome", version: `${phone.major}.0.0.0` },
+                { brand: "Not.A/Brand", version: "99.0.0.0" },
+              ],
+              fullVersion: `${phone.major}.0.0.0`,
+              platform: "Android",
+              platformVersion: "14.0.0",
+              architecture: "",
+              model: "Pixel 8",
+              mobile: true,
+              bitness: "64",
+              wow64: false,
+            },
+          },
           sessionId,
         );
       }
@@ -951,7 +1015,7 @@ export async function gateArchive(archivePath: string, options: GateOptions = {}
     // Desktop first. A build that cannot boot in a plain window is not worth
     // reloading on a phone: it is the same failure, and the report should name
     // the pass that broke first.
-    const desktop = await runPass("desktop", false);
+    const desktop = await runPass("desktop");
     result.passes.push(desktop);
     result.probe = desktop.probe;
     result.revenue = desktop.revenue;
@@ -964,7 +1028,7 @@ export async function gateArchive(archivePath: string, options: GateOptions = {}
     // touch, a reload, and the identical contract. Most Playgama traffic is
     // mobile, so a build that only boots or only shows ads in a desktop window
     // is one the studio cannot earn from.
-    const phone = await runPass(PHONE_VIEWPORT_LABEL, true);
+    const phone = await runPass(PHONE_VIEWPORT_LABEL, await phoneIdentity(devtools));
     result.passes.push(phone);
     result.ok = phone.ok;
     if (!phone.ok) {

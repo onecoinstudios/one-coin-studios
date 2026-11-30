@@ -9,13 +9,14 @@
  * and editing it back — a demonstration that leaves nothing behind to notice
  * when the check stops working.
  *
- * So the gate gets a fixture. It builds eight throwaway games around the real
+ * So the gate gets a fixture. It builds nine throwaway games around the real
  * vendored Bridge SDK: one whose ads work, one whose shipped config disables
  * interstitials, one whose config disables rewarded ads, one whose own game
  * code replaces the interstitial call, one whose game code replaces the
  * rewarded call, one whose config asks for an interstitial placement the
  * platform never declared, one whose rewarded fallback names the same kind of
- * unknown placement, and one whose interstitial is only unwired on a phone. The first config pair are ordinary export mistakes —
+ * unknown placement, one whose interstitial is only unwired on a phone, and one
+ * whose interstitial is only unwired when the browser says it is a phone. The first config pair are ordinary export mistakes —
  * the Bridge config offers those switches, and the SDK folds them into the
  * support flags — and either one leaves the build unable to earn from that ad
  * type; they fail on the support flag, before an ad is ever requested. The two
@@ -32,10 +33,11 @@
  * Every build is also run twice in the same browser — a desktop window, then a
  * phone viewport with touch — because most Playgama traffic is mobile and a
  * build that only earns at desktop size is a build that does not earn. The last
- * fixture is the only way that second pass is seen to refuse anything: its game
- * reports ready at both sizes and its desktop ads complete, but it replaces the
- * interstitial call only when the window is phone-narrow, so the desktop pass is
- * green and the phone pass is the one that fails. Running the real
+ * fixture pair is the only way that second pass is seen to refuse anything: both
+ * report ready at both sizes and complete their desktop ads, but one replaces the
+ * interstitial call only when the window is phone-narrow and the other only when
+ * the user agent says mobile. One pass at phone size with a desktop UA would let
+ * the second through, which is why the phone pass overrides both. Running the real
  * `package:game` over them must:
  *
  *   - pass the working build, with both ad state sequences in the log, so the
@@ -70,15 +72,17 @@ function usage(): void {
       "Usage",
       "  bun run test:runtime",
       "",
-      "  Runs the real package:game over eight throwaway builds — one that can",
+      "  Runs the real package:game over nine throwaway builds — one that can",
       "  show ads, one with interstitials disabled in its config, one with",
       "  rewarded ads disabled, one whose game code replaces the interstitial",
       "  call, one whose game code replaces the rewarded call, one asking for an",
       "  interstitial placement the platform never declared, one asking the same",
-      "  of the rewarded ad, and one whose interstitial stops working only on a",
-      "  phone — and proves the gate passes the first and refuses the rest with",
-      "  the reason that path produces, leaving no archive. Each build runs in a",
-      "  desktop window and again at a phone viewport with touch.",
+      "  of the rewarded ad, one whose interstitial stops working only on a",
+      "  phone-sized window, and one whose interstitial stops working only when",
+      "  the user agent says mobile — and proves the gate passes the first and",
+      "  refuses the rest with the reason that path produces, leaving no archive.",
+      "  Each build runs in a desktop window and again as a phone: viewport,",
+      "  touch and a mobile user agent.",
       "  Skips, exit 0, when there is no Chrome or Chromium to run them in.",
       "",
       "Exits 0 when every assertion passes, 1 when one fails, 2 on bad usage.",
@@ -183,6 +187,30 @@ function stubbedOnPhone(method: "showInterstitial" | "showRewarded", ad: string)
       // TODO: wire up the real ${ad} for phones. This branch is the one most
       // players actually hit, and it answers the call without asking for an ad.
       if (window.innerWidth < 600) bridge.advertisement.${method} = function () {};
+      bridge.platform.sendMessage("game_ready");
+    });
+})();
+`;
+}
+
+/**
+ * The same placeholder, chosen by user agent instead of window size. Viewport
+ * and touch emulation alone leave this build on its desktop path, so it only
+ * fails the phone pass if the phone really presents a mobile UA.
+ */
+function stubbedOnMobileUserAgent(
+  method: "showInterstitial" | "showRewarded",
+  ad: string,
+): string {
+  return `${FIXTURE_GAME_START}
+  bridge
+    .initialize()
+    .then(function () {
+      // TODO: wire up the real ${ad} for phones. This is the path most players
+      // take, and it answers the call without asking for an ad.
+      if (/Android|iPhone|Mobile/i.test(navigator.userAgent || "")) {
+        bridge.advertisement.${method} = function () {};
+      }
       bridge.platform.sendMessage("game_ready");
     });
 })();
@@ -304,6 +332,16 @@ const CASES: Case[] = [
     slug: "phone-ads-unwired",
     config: CONFIG_OK,
     game: stubbedOnPhone("showInterstitial", "interstitial"),
+    reason:
+      /FAIL {2}Revenue \(phone 390 × 844, touch\): interstitial and rewarded ads complete[\s\S]*?the interstitial never closed \(states: none\)/,
+  },
+  // Same shape, but the branch is the user agent rather than the viewport. If
+  // the phone pass only emulated size, this build would take its desktop path
+  // and the desktop pass's verdict would be repeated, not tested.
+  {
+    slug: "phone-ua-ads-unwired",
+    config: CONFIG_OK,
+    game: stubbedOnMobileUserAgent("showInterstitial", "interstitial"),
     reason:
       /FAIL {2}Revenue \(phone 390 × 844, touch\): interstitial and rewarded ads complete[\s\S]*?the interstitial never closed \(states: none\)/,
   },
