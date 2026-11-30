@@ -48,6 +48,13 @@ archive hash in `releases.json`. The archive to submit is written to
 `builds/<slug>-1.0.0.zip` (gitignored). A released folder is never edited — a
 fix is `1.0.1`. Commit `public/builds/` and `releases.json`.
 
+Before it archives anything, `--release` refuses a build that would push `dist/`
+past the 25 MB deploy budget: approving the build is what adds its bytes to the
+site, so an over-budget game is stopped here instead of at the end of CI. The
+report shows the page shell, the approved games and this build's share. The cap
+is fixed in `scripts/lib/size-budget.ts`; it is not a flag, because quietly
+raising it for one title is how a site stops loading on a phone.
+
 The build is staged, not live: `dist/` and the play page leave unapproved
 releases out.
 
@@ -128,7 +135,7 @@ bootstrap cannot become where a placeholder lives.
 | `check:cards` | the page's cards match the slate, the pin and the ledger — an approved release whose slug is not on the slate fails |
 | `test:cards` | an approved release off the slate is refused, a staged one is not, and the checked-in page still passes |
 | `check:monetization` | the deploy can earn: domain, `ads.txt`, `CLID` |
-| `check:size` | `dist/` fits the 25 MB budget |
+| `check:size` | `dist/` fits the fixed 25 MB budget (`--release` enforces the same number first) |
 
 The workflow then rewrites `https://example.com` to the real origin, writes
 `dist/CNAME`, prunes `dist/` to approved builds and publishes. Pages must be set

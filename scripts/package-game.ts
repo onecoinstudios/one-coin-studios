@@ -40,10 +40,13 @@ import { basename, dirname, join, resolve } from "node:path";
 
 import { openGateCache, type GateCacheEntry } from "./lib/gate-cache.ts";
 import { PHONE_VIEWPORT_LABEL, gateArchive, type GateResult } from "./lib/runtime-gate.ts";
+import { SIZE_BUDGET_BYTES, SIZE_BUDGET_MB, bytesIn } from "./lib/size-budget.ts";
 import {
   BUILDS_DIR,
+  approvedKeys,
   archiveContentsDigest,
   copyBuild,
+  type Ledger,
   fileSha256,
   findRelease,
   folderDigest,
@@ -135,7 +138,8 @@ function usage(): void {
       "  --check     static checks only: no archive, no browser",
       "  --release   validate and gate, then stage the build at the immutable",
       "              path public/builds/<slug>/<version>/ and record its digest.",
-      "              A staged build is verified but never deployed",
+      "              A staged build is verified but never deployed. Refused first",
+      "              if approving it would push dist/ past the fixed 25 MB budget",
       "  --approve   record Playgama's approval of a staged release and publish it",
       "  --reference what that approval is recorded as: console id, review email, anything",
       "  --pin       move the play page to another approved release (rollback)",
@@ -706,6 +710,54 @@ function pinGame(repoRoot: string, slug: string, version: string): number {
   return 0;
 }
 
+type DeployProjection = {
+  /** Pages plus public/ assets: the part of dist/ that is not game builds. */
+  base: number;
+  approved: number;
+  incoming: number;
+  total: number;
+  /** False when there is no dist/ to read the page shell from. */
+  shellMeasured: boolean;
+};
+
+/**
+ * What dist/ would weigh once this build is approved and deployed.
+ *
+ * A deploy is the page shell plus public/ with staged builds pruned, so the
+ * projection adds up: the non-build part of public/, every approved release
+ * folder, and this build (approval is what this step prepares). The shell is
+ * measured from the last `bun run build`, minus the builds that build copied
+ * from public/ — without one it cannot be measured, and the report says so
+ * instead of pretending it was.
+ */
+function projectedDeploy(repoRoot: string, incomingDir: string, ledger: Ledger): DeployProjection {
+  const publicDir = join(repoRoot, "public");
+  const siteAssets = Math.max(0, bytesIn(publicDir) - bytesIn(join(publicDir, "builds")));
+
+  let approved = 0;
+  for (const key of approvedKeys(ledger)) {
+    const [slug, version] = key.split("/");
+    approved += bytesIn(join(repoRoot, releaseDir(slug, version)));
+  }
+
+  // dist/ is the deploy artifact: public/ copied in, plus the page shell. Taking
+  // the larger of that and today's public/ means a heavy file added after the
+  // last build still counts, and a missing dist/ degrades to public/ alone.
+  const distDir = join(repoRoot, "dist");
+  const shellMeasured = existsSync(join(distDir, "index.html"));
+  const built = Math.max(0, bytesIn(distDir) - bytesIn(join(distDir, "builds")));
+  const base = Math.max(built, siteAssets);
+  const incoming = bytesIn(incomingDir);
+
+  return {
+    base,
+    approved,
+    incoming,
+    total: base + approved + incoming,
+    shellMeasured,
+  };
+}
+
 /**
  * Validate, gate, archive, then publish the validated copy under a versioned
  * immutable path and record the digests that tie the two copies together.
@@ -735,6 +787,32 @@ async function releaseGame(
   if (existsSync(target)) {
     console.error(red(`\n${releaseDir(slug, version)} already exists on disk.`));
     console.error(dim("Released folders are immutable — bump the version rather than overwrite it.\n"));
+    return 1;
+  }
+
+  // Refused before an archive exists or an approval can be recorded: the bytes
+  // only reach players once Playgama approves, so this is the moment the
+  // deploy's size becomes a commitment. CI's check:size still measures the real
+  // artifact; this makes sure it never has to say this after a push.
+  const projection = projectedDeploy(repoRoot, root, ledger);
+  console.log(bold(`\nDeploy budget`) + dim(`  if ${slug} ${version} is approved`));
+  console.log(
+    `  ${`pages & assets`.padEnd(16)} ${humanBytes(projection.base).padStart(9)}${projection.shellMeasured ? "" : dim("  (no dist/ to measure the pages)")}`,
+  );
+  console.log(`  ${`approved games`.padEnd(16)} ${humanBytes(projection.approved).padStart(9)}`);
+  console.log(`  ${`+ ${slug}`.padEnd(16)} ${humanBytes(projection.incoming).padStart(9)}`);
+  console.log(
+    `  ${`total`.padEnd(16)} ${humanBytes(projection.total).padStart(9)} ${dim(`of ${SIZE_BUDGET_MB} MB`)}`,
+  );
+
+  if (projection.total > SIZE_BUDGET_BYTES) {
+    console.error(
+      red(
+        `\nOver the ${SIZE_BUDGET_MB} MB deploy budget by ${humanBytes(projection.total - SIZE_BUDGET_BYTES)}.`,
+      ),
+    );
+    console.error(dim("Nothing was archived and nothing was recorded. Shrink the build: the budget is"));
+    console.error(dim("fixed, so there is no flag or environment variable to raise for one game.\n"));
     return 1;
   }
 

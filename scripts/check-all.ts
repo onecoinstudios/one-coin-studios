@@ -24,7 +24,7 @@
  *   check:cards     the studio page's cards match the slate and the ledger
  *   test:cards      an approved release with no slate entry is refused
  *   check:monetization  the deploy can earn: domain, ads.txt, channel id
- *   check:size      dist/ fits the deploy budget
+ *   check:size      dist/ fits the fixed 25 MB deploy budget
  *
  * Each step runs as `bun run <name>` — the command CI runs, not a copy of its
  * logic — so this runner cannot drift from the pipeline. The steps stop at the
@@ -74,7 +74,7 @@ const CHAIN: Step[] = [
     script: "check:monetization",
     what: "the deploy can earn: custom domain, ads.txt, Playgama channel id",
   },
-  { script: "check:size", what: "dist/ fits the deploy budget", needs: "dist" },
+  { script: "check:size", what: "dist/ fits the fixed 25 MB deploy budget", needs: "dist" },
 ];
 
 const useColor = Boolean(process.stdout.isTTY) && !process.env.NO_COLOR;

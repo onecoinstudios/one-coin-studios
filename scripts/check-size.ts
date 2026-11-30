@@ -1,23 +1,26 @@
 #!/usr/bin/env bun
 /**
- * check-size — keep the published artifact small enough to be worth loading.
+ * check:size — keep the published artifact small enough to be worth loading.
  *
- *   bun run check:size                       # dist/, 25 MB
- *   bun run check:size dist --budget 40
- *   SIZE_BUDGET_MB=10 bun run check:size
+ *   bun run check:size                 # dist/
+ *   bun run check:size some-folder     # measure another artifact
  *
  * The budget is on dist/ because that is what a player actually downloads: it
  * contains public/ (game builds, brand images) plus the pages themselves, so a
- * careless commit to public/ shows up here. Game builds are the intended bulk;
- * raise the budget deliberately when a real title needs it, not to silence this.
+ * careless commit to public/ shows up here. The cap is fixed at 25 MB and cannot
+ * be raised from the command line or the environment — a heavier site is a
+ * commit that changes the constant, not a flag on a run. `package:game --release`
+ * enforces the same number before it writes an archive, so a game that would
+ * break this is refused at staging time rather than after a push.
  *
  * Exits 0 when the artifact fits the budget, 1 when it is over, 2 on bad usage.
  */
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 
+import { SIZE_BUDGET_BYTES, SIZE_BUDGET_MB, humanBytes } from "./lib/size-budget.ts";
+
 const DEFAULT_DIR = "dist";
-const DEFAULT_BUDGET_MB = 25;
 
 const useColor = Boolean(process.stdout.isTTY) && !process.env.NO_COLOR;
 const paint = (code: string) => (text: string) => (useColor ? `\u001b[${code}m${text}\u001b[0m` : text);
@@ -28,12 +31,6 @@ const dim = paint("2");
 const bold = paint("1");
 
 type Entry = { rel: string; size: number };
-
-function humanBytes(bytes: number): string {
-  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} kB`;
-  return `${bytes} B`;
-}
 
 function walk(root: string, dir = root, out: Entry[] = []): Entry[] {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -62,13 +59,15 @@ function usage(): void {
     [
       bold("Usage"),
       "  bun run check:size",
-      "  bun scripts/check-size.ts <dir> --budget <mb>",
+      "  bun scripts/check-size.ts <dir>",
       "",
       "  Measures the artifact players download — public/ plus the pages — against",
-      "  a size budget, and shows where the weight came from so the cutoff is not",
-      "  a surprise.",
+      "  the deploy budget, and shows where the weight came from so the cutoff is",
+      "  not a surprise. The budget is fixed at 25 MB: it is a property of the",
+      "  site, not of a run, so there is no flag or variable to raise it.",
       "",
-      "  --budget   budget in MB (default 25, or SIZE_BUDGET_MB)",
+      "  package:game --release enforces the same number before it writes an",
+      "  archive, so an over-budget game is refused at staging time.",
       "",
       "Exits 0 when the artifact fits, 1 when it is over budget, 2 on bad usage.",
     ].join("\n"),
@@ -83,36 +82,12 @@ function main(): number {
   }
 
   const positional: string[] = [];
-  let budgetMb = Number(process.env.SIZE_BUDGET_MB ?? DEFAULT_BUDGET_MB);
-
-  for (let i = 0; i < argv.length; i += 1) {
-    const arg = argv[i];
-    if (arg === "--budget") {
-      const value = Number(argv[i + 1]);
-      i += 1;
-      if (!Number.isFinite(value) || value <= 0) {
-        console.error(red("--budget needs a positive number of MB"));
-        return 2;
-      }
-      budgetMb = value;
-    } else if (arg.startsWith("--budget=")) {
-      const value = Number(arg.slice("--budget=".length));
-      if (!Number.isFinite(value) || value <= 0) {
-        console.error(red("--budget needs a positive number of MB"));
-        return 2;
-      }
-      budgetMb = value;
-    } else if (arg.startsWith("-")) {
+  for (const arg of argv) {
+    if (arg.startsWith("-")) {
       console.error(red(`Unknown option ${arg}`));
       return 2;
-    } else {
-      positional.push(arg);
     }
-  }
-
-  if (!Number.isFinite(budgetMb) || budgetMb <= 0) {
-    console.error(red(`Bad SIZE_BUDGET_MB: ${process.env.SIZE_BUDGET_MB}`));
-    return 2;
+    positional.push(arg);
   }
 
   const dir = resolve(positional[0] ?? DEFAULT_DIR);
@@ -123,10 +98,10 @@ function main(): number {
 
   const entries = walk(dir);
   const total = entries.reduce((sum, entry) => sum + entry.size, 0);
-  const budget = budgetMb * 1024 * 1024;
+  const budget = SIZE_BUDGET_BYTES;
 
   console.log(bold(`\nDeploy size`) + dim(`  ${dir}`));
-  console.log(`${humanBytes(total)} across ${entries.length} files, budget ${budgetMb} MB`);
+  console.log(`${humanBytes(total)} across ${entries.length} files, budget ${SIZE_BUDGET_MB} MB`);
 
   const groups = groupTotals(entries).slice(0, 5);
   const largest = [...entries].sort((a, b) => b.size - a.size).slice(0, 5);
@@ -148,7 +123,7 @@ function main(): number {
         budget,
       )}).`,
     );
-    console.log(dim("Shrink the build, or raise --budget deliberately if the weight is intended.\n"));
+    console.log(dim("Shrink the build. The budget is fixed; there is no flag to raise it.\n"));
     return 1;
   }
 
