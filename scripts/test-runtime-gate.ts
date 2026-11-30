@@ -9,18 +9,20 @@
  * and editing it back — a demonstration that leaves nothing behind to notice
  * when the check stops working.
  *
- * So the gate gets a fixture. It builds four throwaway games around the real
+ * So the gate gets a fixture. It builds five throwaway games around the real
  * vendored Bridge SDK: one whose ads work, one whose shipped config disables
- * interstitials, one whose config disables rewarded ads, and one whose own game
- * code replaces the interstitial call. The config pair are ordinary export
- * mistakes — the Bridge config offers those switches, and the SDK folds them
- * into the support flags — and either one leaves the build unable to earn from
- * that ad type; they fail on the support flag, before an ad is ever requested.
- * The fourth never reaches the support flags: it lies about being wired up, so
- * Bridge starts an interstitial and no state ever follows. That is the path a
- * build with a stub where the ad call should be takes, and it is the only way
- * the never-closed branch is exercised. Running the real `package:game` over
- * them must:
+ * interstitials, one whose config disables rewarded ads, one whose own game
+ * code replaces the interstitial call, and one whose game code replaces the
+ * rewarded call. The config pair are ordinary export mistakes — the Bridge
+ * config offers those switches, and the SDK folds them into the support flags —
+ * and either one leaves the build unable to earn from that ad type; they fail
+ * on the support flag, before an ad is ever requested. The two stubs never
+ * reach a support flag: they claim to be wired up, so Bridge is asked for an ad
+ * and no state follows. The interstitial one is the only way the never-closed
+ * branch is exercised; the rewarded one is the only way a build is refused
+ * because an ad closed without paying out, which is what a placeholder where
+ * the reward callback should be looks like from the player's side. Running the
+ * real `package:game` over them must:
  *
  *   - pass the working build, with both ad state sequences in the log, so the
  *     failures mean "this ad path breaks the build", not "the fixture is
@@ -54,12 +56,12 @@ function usage(): void {
       "Usage",
       "  bun run test:runtime",
       "",
-      "  Runs the real package:game over four throwaway builds — one that can",
+      "  Runs the real package:game over five throwaway builds — one that can",
       "  show ads, one with interstitials disabled in its config, one with",
-      "  rewarded ads disabled and one whose game code replaces the interstitial",
-      "  call so no ad state ever arrives — and proves the gate passes the first",
-      "  and refuses the rest with the reason that path produces, leaving no",
-      "  archive.",
+      "  rewarded ads disabled, one whose game code replaces the interstitial",
+      "  call and one whose game code replaces the rewarded call, so no ad state",
+      "  ever arrives — and proves the gate passes the first and refuses the rest",
+      "  with the reason that path produces, leaving no archive.",
       "  Skips, exit 0, when there is no Chrome or Chromium to run them in.",
       "",
       "Exits 0 when every assertion passes, 1 when one fails, 2 on bad usage.",
@@ -144,6 +146,31 @@ const FIXTURE_GAME_STUBBED_AD = `(function () {
 })();
 `;
 
+/**
+ * The same game with no reward behind the rewarded call: the build replaces
+ * showRewarded with a placeholder as soon as initialize resolves, then reports
+ * ready. The interstitial is untouched, so the gate drives it, Bridge runs it
+ * and this build clears the support flags and the interstitial branch — the
+ * plainest proof that the rewarded branch fails on its own. As far as the game
+ * can tell the rewarded ad closes and the player is never rewarded, because the
+ * platform was never asked.
+ */
+const FIXTURE_GAME_STUBBED_REWARD = `(function () {
+  "use strict";
+
+  var bridge = window.bridge;
+
+  bridge
+    .initialize()
+    .then(function () {
+      // TODO: wire up the real rewarded ad. The placeholder answers the game's
+      // call and never asks the platform for anything, so no reward arrives.
+      bridge.advertisement.showRewarded = function () {};
+      bridge.platform.sendMessage("game_ready");
+    });
+})();
+`;
+
 const CONFIG_OK = `{
   "advertisement": {
     "interstitial": {
@@ -193,6 +220,15 @@ const CASES: Case[] = [
     config: CONFIG_OK,
     game: FIXTURE_GAME_STUBBED_AD,
     reason: /the interstitial never closed \(states: none\)/,
+  },
+  // Interstitials still work and both support flags are set, so the only way
+  // this one fails is the reward never arriving: the gate has to name the
+  // reward, not a support flag or a missing close.
+  {
+    slug: "stubbed-reward",
+    config: CONFIG_OK,
+    game: FIXTURE_GAME_STUBBED_REWARD,
+    reason: /the rewarded ad closed without rewarding \(states: none\)/,
   },
 ];
 
