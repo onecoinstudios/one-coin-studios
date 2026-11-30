@@ -179,6 +179,14 @@ jobs:
       - name: Verify pinned game builds
         run: bun run check:builds
 
+      # Approval is one field a person types, so check:builds reads it as a
+      # record: a reference reused from a previous release would approve bytes
+      # nobody reviewed, an approval dated before its build approves something
+      # Playgama never saw, and a fixture or placeholder string is not evidence.
+      # This fixture proves each refusal against a throwaway ledger.
+      - name: Test the approval record
+        run: bun run test:approvals
+
       # The studio page's cards are hand-written, so nothing used to notice when
       # they disagreed with the record: a mistyped ?game= slug still rendered
       # and only sent the visitor home, and a card kept saying "Playtesting"

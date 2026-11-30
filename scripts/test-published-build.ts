@@ -42,7 +42,7 @@ import { join, resolve } from "node:path";
 
 const SLUG = "lucky-nines";
 const VERSION = "1.0.0";
-const REFERENCE = "fixture-approval-not-a-playgama-record";
+const REFERENCE = "console: p_publish-9f8e7d";
 
 /** The two deploy shapes, in the order the workflow can produce them. */
 const SHAPES: Array<{ base: string; label: string }> = [

@@ -17,6 +17,7 @@
     "check:builds": "bun scripts/check-builds.ts",
     "check:cards": "bun scripts/check-cards.ts",
     "test:cards": "bun scripts/test-check-cards.ts",
+    "test:approvals": "bun scripts/test-approvals.ts",
     "check:monetization": "bun scripts/check-monetization.ts",
     "stage:builds": "bun scripts/stage-builds.ts",
     "test:approval": "bun scripts/test-approval-gate.ts",

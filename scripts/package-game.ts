@@ -51,6 +51,7 @@ import {
   findRelease,
   folderDigest,
   gameReleases,
+  isPlaceholderReference,
   readLedger,
   releaseDir,
   servedPath,
@@ -130,7 +131,7 @@ function usage(): void {
       bold("Usage"),
       "  bun run package:game <game-folder> [--out <archive.zip>] [--check]",
       "  bun run package:game <game-folder> --release <version>",
-      "  bun run package:game <game-folder> --approve <version> [--reference <record>]",
+      "  bun run package:game <game-folder> --approve <version> --reference <record>",
       "  bun run package:game <game-folder> --pin <version>",
       "  bun run package:game <root> --all",
       "",
@@ -142,6 +143,7 @@ function usage(): void {
       "              if approving it would push dist/ past the fixed 25 MB budget",
       "  --approve   record Playgama's approval of a staged release and publish it",
       "  --reference what that approval is recorded as: console id, review email, anything",
+      "              (required with --approve: an approval nobody can trace is not a record)",
       "  --pin       move the play page to another approved release (rollback)",
       "  --all       find every build folder under <root> and validate each, no archive",
       "              (a build whose digest already passed skips the browser)",
@@ -627,7 +629,22 @@ function approveGame(repoRoot: string, slug: string, version: string, reference:
   }
 
   const date = new Date().toISOString().slice(0, 10);
-  const recorded = reference || release.approval?.reference || "";
+  const recorded = (reference || release.approval?.reference || "").trim();
+
+  // check:builds refuses both of these, so refuse them at the moment the record
+  // is written rather than a commit later with no context for the person who
+  // typed it.
+  if (!recorded) {
+    console.error(red(`\n--approve needs --reference: the console id or review email Playgama returned for ${version}.`));
+    console.error(dim("An approval with no record cannot be told apart from an assumption.\n"));
+    return 1;
+  }
+  if (isPlaceholderReference(recorded)) {
+    console.error(red(`\n"${recorded}" is a fixture or placeholder, not an approval record.`));
+    console.error(dim("Paste what Playgama actually returned: the console build id or the review email.\n"));
+    return 1;
+  }
+
   release.approval = { date: release.approval?.date ?? date, reference: recorded };
 
   const previous = releases.active;
@@ -635,13 +652,12 @@ function approveGame(repoRoot: string, slug: string, version: string, reference:
   writeLedger(repoRoot, ledger);
 
   console.log(
-    `\n${green(bold("Approved"))} ${slug} ${version} ${dim(`— ${recorded || "no reference recorded"}`)}`,
+    `\n${green(bold("Approved"))} ${slug} ${version} ${dim(`— ${recorded}`)}`,
   );
   console.log(`${dim("the page now loads")}  ${servedPath(slug, version)}`);
   if (previous && previous !== version) {
     console.log(`${dim("was serving")}         ${servedPath(slug, previous)}`);
   }
-  if (!recorded) console.log(dim("\nNo --reference given: the approval is recorded by date only."));
   console.log(dim(`\nCheck the deploy with: bun scripts/check-builds.ts --dist dist\n`));
   return 0;
 }

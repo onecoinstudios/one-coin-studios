@@ -20,7 +20,8 @@
  *   test:dev          the dev server's play page mounts the dev-only build
  *   test:bootstrap    the first-deploy window closes on its own
  *   test:help         every command still answers --help and refuses what it does not know
- *   check:builds      every released build still matches its recorded digest
+ *   check:builds      every released build still matches its recorded digest, and its approval is a real record
+ *   test:approvals    a shared, backdated or placeholder approval is refused
  *   check:cards     the studio page's cards match the slate and the ledger
  *   check:research  research briefs match the slate and research stays unpublished
  *   test:cards      an approved release with no slate entry is refused
@@ -66,7 +67,14 @@ const CHAIN: Step[] = [
   },
   { script: "test:bootstrap", what: "the first-deploy window closes on its own" },
   { script: "test:help", what: "every command still answers --help and refuses bad options" },
-  { script: "check:builds", what: "released builds still match their recorded digests" },
+  {
+    script: "check:builds",
+    what: "released builds match their recorded digests, and each approval is unique, correctly dated and not a placeholder",
+  },
+  {
+    script: "test:approvals",
+    what: "a shared approval reference, one dated before its release, or a fixture/placeholder reference is refused",
+  },
   { script: "check:cards", what: "the studio page's cards match the slate and the ledger" },
   {
     script: "check:research",
@@ -101,7 +109,7 @@ function usage(): void {
       bold("Usage"),
       "  bun run check:all",
       "",
-      "  Runs the fifteen verification steps a push would run, in the same order,",
+      "  Runs the sixteen verification steps a push would run, in the same order,",
       "  and stops at the first one that fails.",
       "  check:size is skipped when there is no dist/ to measure.",
       "",

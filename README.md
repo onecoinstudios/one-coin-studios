@@ -73,7 +73,11 @@ review. The site does not change while that happens.
 bun run package:game games/<slug> --approve 1.0.0 --reference <console id or review email>
 ```
 
-Records the approval against that version and points `active` at it. Then make
+Records the approval against that version and points `active` at it. The
+reference is required: `--approve` refuses to write an approval it cannot trace,
+and `check:builds` then refuses a ledger where two releases share one reference,
+where the date precedes the release, or where the string is a fixture or
+placeholder. Then make
 the card claim it (`status-live`, e.g. "Play now") and push — the deploy carries
 only approved builds, and the play page loads the pinned one.
 
@@ -142,7 +146,8 @@ deferrable state, so the bootstrap cannot become where a placeholder lives.
 | `test:dev` | the dev server's play page mounts the dev-only build from `games/` on the mock platform, with no console warnings or errors (skips without a browser) |
 | `test:bootstrap` | the first-deploy window expires, caps and refuses on its own |
 | `test:help` | every command still prints `--help`/`-h` and refuses options it does not know |
-| `check:builds` | released builds still match their recorded digests |
+| `check:builds` | released builds still match their recorded digests, and each approval is a real record — unique, dated on or after its release, never a placeholder |
+| `test:approvals` | a shared approval reference, one dated before its release, or a fixture/placeholder reference is refused |
 | `check:cards` | the page's cards match the slate, the pin and the ledger — an approved release whose slug is not on the slate fails |
 | `check:research` | every `research/games/` brief is named after a slate slug, every `research/market/` note carries a real `Last checked` date and a source link, and nothing under `research/` can become a page (`public/research` and stray HTML fail) |
 | `test:cards` | an approved release off the slate is refused, a staged one is not, and the checked-in page still passes |

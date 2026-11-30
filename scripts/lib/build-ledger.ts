@@ -117,6 +117,18 @@ export function isApproved(release: Release | undefined): boolean {
   return Boolean(release?.approval);
 }
 
+/**
+ * References that read as an approval but are a fixture, a placeholder or a TODO.
+ * One review approves one build, so a string like this in a real ledger is either
+ * a leftover from a test or a promise nobody has kept yet.
+ */
+export const PLACEHOLDER_REFERENCE =
+  /^(?:fixture|dummy|fake|placeholder|todo|tbd|example|sample|n\/a|none|x{3,}|0{3,})\b|not-a-playgama-record|not-a-real|not a real/i;
+
+export function isPlaceholderReference(reference: string): boolean {
+  return PLACEHOLDER_REFERENCE.test(reference.trim());
+}
+
 /** The release the play page may serve: `active`, only if Playgama approved it. */
 export function approvedActive(ledger: Ledger, slug: string): Release | undefined {
   const game = gameReleases(ledger, slug);

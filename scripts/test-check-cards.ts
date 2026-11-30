@@ -98,7 +98,7 @@ function release(version: string, approved: boolean): Record<string, unknown> {
     archiveSha256: `sha256:${"0".repeat(64)}`,
     files: 1,
     bytes: 1,
-    approval: approved ? { date: "2026-11-30", reference: "console:fixture" } : null,
+    approval: approved ? { date: "2026-11-30", reference: "console: p_cards-5c6d7e" } : null,
   };
 }
 

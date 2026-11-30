@@ -16,6 +16,12 @@
  * approval, and with --dist, dist/builds must contain the approved builds and
  * none of the staged ones — the artifact Pages uploads is the real boundary.
  *
+ * The approval record itself is checked too, because it is one string a person
+ * types: no two releases may share a reference (one review approves one build),
+ * an approval cannot be dated before the release it approves, and a fixture or
+ * placeholder reference — the kind a test or a hurried copy leaves behind — is
+ * refused outright.
+ *
  * When the submission archive is still on disk its bytes and contents are
  * checked too; the archive is not committed, so its absence is a note, not a
  * failure — the recorded hashes stay the proof of what was uploaded.
@@ -33,6 +39,7 @@ import {
   folderDigest,
   gameReleases,
   isApproved,
+  isPlaceholderReference,
   readLedger,
   releaseAbsPath,
   releaseDir,
@@ -52,6 +59,70 @@ const dim = paint("2");
 const bold = paint("1");
 
 type Problem = { where: string; detail: string };
+
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/** True when the string is a real calendar day, not just four-dash-two. */
+function realDay(value: string): boolean {
+  if (!ISO_DAY.test(value)) return false;
+  const [year, month, day] = value.split("-").map(Number);
+  return new Date(Date.UTC(year, month - 1, day)).toISOString().slice(0, 10) === value;
+}
+
+/**
+ * The approval records, read as records rather than as a boolean.
+ *
+ * A reference is evidence that Playgama reviewed this build, so it has to be
+ * unique (a copy-paste from the previous release would approve bytes nobody
+ * looked at), dated on or after the build it approves, and not a placeholder.
+ * These are cheap to check here and impossible to notice by eye in a growing
+ * ledger.
+ */
+function checkApprovals(ledger: Ledger): Problem[] {
+  const problems: Problem[] = [];
+  const seen = new Map<string, string>();
+
+  for (const game of ledger.games) {
+    for (const release of game.releases) {
+      if (!release.approval) continue;
+      const where = `${game.slug} ${release.version}`;
+      const reference = String(release.approval.reference ?? "").trim();
+      const date = String(release.approval.date ?? "").trim();
+
+      if (!reference) {
+        problems.push({ where, detail: "approval has no reference — a record must name what Playgama returned" });
+      } else {
+        if (isPlaceholderReference(reference)) {
+          problems.push({
+            where,
+            detail: `approval reference "${reference}" is a fixture or placeholder, not a console record`,
+          });
+        }
+        const key = reference.toLowerCase().replace(/\s+/g, " ");
+        const first = seen.get(key);
+        if (first) {
+          problems.push({
+            where,
+            detail: `approval reference "${reference}" is already used by ${first} — one review approves one build`,
+          });
+        } else {
+          seen.set(key, where);
+        }
+      }
+
+      if (!realDay(date)) {
+        problems.push({ where, detail: `approval date "${date}" is not a date — write YYYY-MM-DD` });
+      } else if (ISO_DAY.test(release.releasedAt) && date < release.releasedAt) {
+        problems.push({
+          where,
+          detail: `approved ${date}, before the release date ${release.releasedAt} — an approval cannot predate the build it approves`,
+        });
+      }
+    }
+  }
+
+  return problems;
+}
 
 function checkRelease(repoRoot: string, slug: string, release: Release): Problem[] {
   const problems: Problem[] = [];
@@ -187,7 +258,9 @@ function usage(): void {
       "  Recomputes every released build's digest from the files in the repo, so",
       "  an edited release, a half-finished rollback or a page pinned to a version",
       "  nobody released fails here instead of in front of a player. The active",
-      "  release must also carry a Playgama approval.",
+      "  release must also carry a Playgama approval, and the approval records are",
+      "  checked as records: unique references, never dated before the build, and",
+      "  never a fixture or placeholder string.",
       "",
       "  --dist   also check a built output folder, e.g. --dist dist: the artifact",
       "           must carry the approved builds and none of the staged ones",
@@ -281,6 +354,27 @@ function main(): number {
 
       if (problems.length > 0) failures.push(`${game.slug} ${release.version}`);
     }
+  }
+
+  // Approvals are the one field a person types by hand, so they are read as a
+  // record set rather than as a boolean on each release.
+  console.log(bold(`\nApproval records`));
+  const approvalProblems = checkApprovals(ledger);
+  const approvalCount = ledger.games.reduce(
+    (sum, game) => sum + game.releases.filter((release) => release.approval).length,
+    0,
+  );
+  if (approvalCount === 0) {
+    console.log(`  ${dim("none recorded yet — nothing is served, so there is no approval to check")}`);
+  } else if (approvalProblems.length === 0) {
+    console.log(
+      `  ${green("PASS")}  ${approvalCount} approval record${approvalCount === 1 ? "" : "s"}, each unique, dated on or after its release, and not a placeholder`,
+    );
+  } else {
+    for (const problem of approvalProblems) {
+      console.log(`  ${red("FAIL")}  ${yellow(problem.where)}  ${problem.detail}`);
+    }
+    failures.push(`approvals (${approvalProblems.length} problem${approvalProblems.length === 1 ? "" : "s"})`);
   }
 
   // The page resolves its iframe from this ledger, so a mismatch here means the

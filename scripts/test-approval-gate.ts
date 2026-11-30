@@ -71,8 +71,11 @@ const SLUG = "lucky-nines";
 const SLUG_2 = "market-day";
 const VERSION = "1.0.0";
 const VERSION_2 = "1.0.1";
-const REFERENCE = "fixture:approval-gate";
-const REFERENCE_2 = "fixture:rollback";
+// Clearly synthetic, but not a placeholder: check:builds refuses strings that
+// read as a fixture, and this fixture must look like the real thing it stands in
+// for — a console reference unique to its release.
+const REFERENCE = "console: p_gate-1a2b3c";
+const REFERENCE_2 = "console: p_rollback-4d5e6f";
 
 /** A build that satisfies the packaging checks without the Bridge SDK. */
 const FIXTURE_HTML = `<!doctype html>
