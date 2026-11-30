@@ -6,7 +6,7 @@
  *
  * Every guard in this factory is its own command, and CI runs them one after
  * another (see .github/workflows/deploy-pages.yml). Running them by hand means
- * remembering eleven names and the order, which is exactly what gets skipped at
+ * remembering twelve names and the order, which is exactly what gets skipped at
  * the end of a long session — and then a mistyped slug or a build that no longer
  * matches its recorded digest is discovered by the push, after the commit exists.
  *
@@ -20,7 +20,8 @@
  *   test:bootstrap    the first-deploy window closes on its own
  *   test:help         every command still answers --help and refuses what it does not know
  *   check:builds      every released build still matches its recorded digest
- *   check:cards     the studio page's cards match the slate
+ *   check:cards     the studio page's cards match the slate and the ledger
+ *   test:cards      an approved release with no slate entry is refused
  *   check:monetization  the deploy can earn: domain, ads.txt, channel id
  *   check:size      dist/ fits the deploy budget
  *
@@ -59,7 +60,11 @@ const CHAIN: Step[] = [
   { script: "test:bootstrap", what: "the first-deploy window closes on its own" },
   { script: "test:help", what: "every command still answers --help and refuses bad options" },
   { script: "check:builds", what: "released builds still match their recorded digests" },
-  { script: "check:cards", what: "the studio page's cards match the slate" },
+  { script: "check:cards", what: "the studio page's cards match the slate and the ledger" },
+  {
+    script: "test:cards",
+    what: "an approved release whose slug is not on the slate is refused",
+  },
   {
     script: "check:monetization",
     what: "the deploy can earn: custom domain, ads.txt, Playgama channel id",
@@ -81,7 +86,7 @@ function usage(): void {
       bold("Usage"),
       "  bun run check:all",
       "",
-      "  Runs the eleven verification steps a push would run, in the same order,",
+      "  Runs the twelve verification steps a push would run, in the same order,",
       "  and stops at the first one that fails.",
       "  check:size is skipped when there is no dist/ to measure.",
       "",

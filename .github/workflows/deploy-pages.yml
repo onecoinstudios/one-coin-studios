@@ -157,6 +157,15 @@ jobs:
       - name: Check the studio page cards
         run: bun run check:cards
 
+      # check:cards reads the ledger as well as the page, and this is the fixture
+      # for that half: a release Playgama approved for a slug the slate never
+      # heard of still deploys its bytes (stage-builds keeps every approval), so
+      # it has to fail here rather than ship unreachable. Synthetic ledgers in a
+      # temp folder prove it catches that, ignores a merely staged one, and
+      # still passes on what is checked in.
+      - name: Test the card and ledger match
+        run: bun run test:cards
+
       # Everything above proves the site is right; none of it proves the site is
       # paid. An empty CLID (ads off by design), no CNAME and no ads.txt all pass
       # every other check, and the deploy then goes live on an address no ad

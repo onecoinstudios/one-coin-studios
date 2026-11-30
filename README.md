@@ -7,7 +7,7 @@ a backend, and no build reaches a player until Playgama has approved it.
 ```
 bun install
 bun run dev          # vite dev server, serves staged builds too
-bun run check:all     # the 9 checks CI runs, in CI's order
+bun run check:all     # every check CI runs, in CI's order
 bun run build        # tsc + vite + prune dist/ to approved builds
 ```
 
@@ -119,7 +119,8 @@ bootstrap cannot become where a placeholder lives.
 | `test:bootstrap` | the first-deploy window expires, caps and refuses on its own |
 | `test:help` | every command still prints `--help`/`-h` and refuses options it does not know |
 | `check:builds` | released builds still match their recorded digests |
-| `check:cards` | the page's cards match the slate and the pin |
+| `check:cards` | the page's cards match the slate, the pin and the ledger — an approved release whose slug is not on the slate fails |
+| `test:cards` | an approved release off the slate is refused, a staged one is not, and the checked-in page still passes |
 | `check:monetization` | the deploy can earn: domain, `ads.txt`, `CLID` |
 | `check:size` | `dist/` fits the 25 MB budget |
 

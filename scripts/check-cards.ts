@@ -18,6 +18,10 @@
  *   - a game with a playable build carries status-live and a label that says so
  *   - a game without one is not marked live, because its play page can only show
  *     the "not public yet" state and the card must not promise otherwise
+ *   - no release in releases.json carries a Playgama approval for a slug the
+ *     slate has never heard of. stage-builds keeps every approved build, so
+ *     those bytes would deploy with no card and no way for a visitor to reach
+ *     them — the same bug as a dead link, from the other side
  *
  * Only the page that ships is checked, so this runs against the source file,
  * before Vite copies it into dist/.
@@ -29,6 +33,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { relative, resolve } from "node:path";
 
 import { GAMES } from "../src/games.ts";
+import { LEDGER_FILE, type Ledger } from "./lib/build-ledger.ts";
 
 const DEFAULT_PAGE = "index.html";
 
@@ -99,12 +104,18 @@ function usage(): void {
     [
       bold("Usage"),
       "  bun run check:cards",
-      "  bun scripts/check-cards.ts <page.html>",
+      "  bun scripts/check-cards.ts <page.html> [--ledger <releases.json>]",
       "",
       "  Reads the game cards on the studio page back against the slate in",
       "  src/games.ts: every ?game= link must name a game on the slate, a card",
       "  whose build is playable must carry status-live and a label that says so,",
       "  and a game without one must not be marked live.",
+      "",
+      "  It also reads the release ledger: an approved release whose slug is not",
+      "  on the slate fails, because stage-builds keeps every approved build, so",
+      "  its bytes would deploy with no card and no link to reach them.",
+      "",
+      "  --ledger    the release ledger to read (default: releases.json)",
       "",
       "  Defaults to index.html — the source page, before Vite copies it to dist/.",
       "",
@@ -122,7 +133,21 @@ function main(): number {
   }
 
   const positional: string[] = [];
-  for (const arg of argv) {
+  let ledgerArg: string | null = null;
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === "--ledger" || arg.startsWith("--ledger=")) {
+      const inline = arg.startsWith("--ledger=") ? arg.slice("--ledger=".length) : null;
+      const value = inline ?? argv[i + 1];
+      if (!value || value.startsWith("-")) {
+        console.error(red("\n--ledger needs a path.\n"));
+        return 2;
+      }
+      if (inline === null) i += 1;
+      ledgerArg = value;
+      continue;
+    }
     if (arg.startsWith("-")) {
       console.error(red(`Unknown option ${arg}`));
       return 2;
@@ -140,7 +165,22 @@ function main(): number {
   const cards = cardsIn(page);
   const known = new Map(GAMES.map((game) => [game.slug, game]));
   const slugs = [...known.keys()].join(", ");
-  const failures: string[] = [];
+  const failures = new Set<string>();
+
+  const ledgerPath = resolve(ledgerArg ?? LEDGER_FILE);
+  let ledger: Ledger;
+  try {
+    ledger = JSON.parse(readFileSync(ledgerPath, "utf8")) as Ledger;
+  } catch (error) {
+    console.error(
+      red(`\nCould not read ${relative(process.cwd(), ledgerPath) || ledgerPath}: ${(error as Error).message}\n`),
+    );
+    return 2;
+  }
+  if (!ledger || !Array.isArray(ledger.games)) {
+    console.error(red(`\n${relative(process.cwd(), ledgerPath) || ledgerPath} has no "games" array\n`));
+    return 2;
+  }
 
   console.log(bold(`\nStudio page cards`) + dim(`  ${relative(process.cwd(), pagePath) || pagePath}`));
 
@@ -180,7 +220,7 @@ function main(): number {
     );
     for (const problem of problems) console.log(`      ${yellow(problem)}`);
 
-    if (problems.length > 0) failures.push(card.slug);
+    if (problems.length > 0) failures.add(card.slug);
   }
 
   // A ?game= link outside a card still sends a visitor somewhere, so it has to
@@ -189,7 +229,7 @@ function main(): number {
     const slug = match[1];
     if (cardSlugs.has(slug) || known.has(slug)) continue;
     cardSlugs.add(slug);
-    failures.push(slug);
+    failures.add(slug);
     console.log(`  ${red("FAIL")}  ${yellow(slug)} is linked but not on the slate (slugs: ${slugs})`);
   }
 
@@ -197,30 +237,47 @@ function main(): number {
   // it, the page never says so.
   for (const game of GAMES) {
     if (!game.buildUrl || cardSlugs.has(game.slug)) continue;
-    failures.push(game.slug);
+    failures.add(game.slug);
     console.log(
       `  ${red("FAIL")}  ${yellow(game.slug)} has a playable build (${game.buildVersion}) but no card on the page`,
     );
   }
 
-  if (failures.length > 0) {
+  // Approved and unlisted is the other half of the same bug: approval is what
+  // lets stage-builds keep the folder, so the bytes deploy and no card, link or
+  // play-page route exists to reach them.
+  for (const game of ledger.games) {
+    if (known.has(game.slug)) continue;
+    const approved = (game.releases ?? []).filter((release) => release.approval).map((release) => release.version);
+    if (approved.length === 0) continue;
+
+    failures.add(game.slug);
     console.log(
-      `\n${red(bold("The cards do not match the slate"))} — ${failures.length} problem${failures.length === 1 ? "" : "s"}:`,
+      `  ${red("FAIL")}  ${yellow(game.slug)} has an approved release (${approved.join(", ")}) but is not on the slate`,
     );
+    console.log(
+      `      ${dim("stage-builds deploys every approved release, so these bytes ship with nothing linking to them")}`,
+    );
+  }
+
+  if (failures.size > 0) {
+    const count = failures.size;
+    console.log(`\n${red(bold("The page does not match the slate"))} — ${count} problem${count === 1 ? "" : "s"}:`);
     for (const failure of failures) console.log(`      ${yellow(failure)}`);
     console.log(
       dim(
-        "\nSlugs come from src/games.ts, and a game is playable only once releases.json records" +
-          "\na Playgama approval for its pinned build. Fix the card, or the release record.\n",
+        "\nSlugs come from src/games.ts, and a game deploys only once releases.json records" +
+          "\na Playgama approval. Fix the card, the slate entry, or the release record.\n",
       ),
     );
     return 1;
   }
 
   const playable = GAMES.filter((game) => game.buildUrl).length;
+  const approved = ledger.games.filter((game) => (game.releases ?? []).some((release) => release.approval)).length;
   console.log(
     `\n${green(bold("Every card matches the slate"))} ${dim(
-      `— ${cards.length} cards, ${playable} playable`,
+      `— ${cards.length} cards, ${playable} playable, ${approved} approved in the ledger`,
     )}\n`,
   );
   return 0;
