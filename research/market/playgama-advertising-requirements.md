@@ -77,14 +77,15 @@ Interstitial settings live under `advertisement` in the build's
   early call is skipped by the Bridge, not queued.
 - ads.txt at the domain root is impossible on the project Pages address — the
   site is served under `/one-coin-studios/`, and a `github.io` hostname is not a
-  domain you can declare. That is exactly why `check:monetization` holds a
-  custom domain and `public/ads.txt` as pending items.
+  domain you can declare. That matters only for self-hosted payouts: the Playgama
+  ads inside the game run through the channel id, so this repo gates that id and
+  leaves the domain and ads.txt to whoever joins the earning programme.
 - The earn gate's CLID slot (`src/games.ts`) expects the `p_…` channel id that
   Playgama Ad attributes revenue to; empty means the play page loads no ad SDK,
   which the gate reports rather than hides.
 - Digital advertising ids (a Google publisher id) are console-issued: nothing in
-  the repo may invent one, and the bootstrap window exists so the site can be
-  live while they are obtained.
+  the repo may invent one, and none is needed for the ads in the game — only for
+  the self-hosted earning programme.
 
 ## What is still unknown
 

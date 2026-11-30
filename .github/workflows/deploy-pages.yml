@@ -2,20 +2,12 @@
 #
 # The output is plain files — no server, no functions, no build step at runtime.
 #
-# Custom domain: either commit a one-line `CNAME` file at the repository root,
-# or set a repository variable CUSTOM_DOMAIN (Settings -> Secrets and variables
-# -> Actions -> Variables). One of the two is required: with neither, the site
-# would publish on a github.io address that no ad platform can verify for you,
-# and the monetization check below refuses that deploy.
-#
-# The first deploy is the one exception, because it is circular otherwise: the
-# seller line in ads.txt exists only after the ad console has verified the
-# domain, and it verifies the domain by loading the live site. A dated window in
-# monetization-bootstrap.json (a deadline at most 21 days out, and a reason) lets
-# that one deploy through with the ad SDK off, so the console and Playgama have
-# a URL to review. The domain is still required, nothing written may be a
-# placeholder, and an expired or leftover window fails the check — the exception
-# cannot become the state. Delete the file once ads.txt and CLID are in.
+# Custom domain (optional): commit a one-line `CNAME` at the repository root, or
+# set a repository variable CUSTOM_DOMAIN (Settings -> Secrets and variables ->
+# Actions -> Variables). With neither, the site publishes on the github.io
+# address this repo is assigned, which is a fine Pages target. A domain matters
+# only to Playgama Ad's self-hosted earning programme (root ads.txt, publisher
+# id); the Playgama ads inside the game run without it.
 #
 # If your default branch is not `main`, change it below.
 name: Deploy to GitHub Pages
@@ -149,17 +141,6 @@ jobs:
       - name: Test the dev lane mounts its fixture
         run: bun run test:dev
 
-      # The first deploy is allowed through a dated window in
-      # monetization-bootstrap.json, so the window is the one place a red
-      # monetization state may deploy. Its fixture runs the real check against a
-      # throwaway repo and asserts the edges: an expired window, a deadline past
-      # the 21-day cap, a placeholder reason, a window with no domain, a
-      # placeholder ads.txt parked inside an open window, and a leftover window
-      # after every input is set all fail — while one valid window defers only
-      # ads.txt and the channel id.
-      - name: Test the bootstrap window
-        run: bun run test:bootstrap
-
       # A failing step is only useful if its way out is one flag away, and that
       # has already slipped twice: one script treated --help as an output folder
       # and pruned a directory by that name, another answered it with "Unknown
@@ -213,22 +194,13 @@ jobs:
       - name: Test an approved build publishes intact
         run: bun run test:published
 
-      # Everything above proves the site is right; none of it proves the site is
-      # paid. An empty CLID (ads off by design), no CNAME and no ads.txt all pass
-      # every other check, and the deploy then goes live on an address no ad
-      # platform has verified, declaring no seller, with the ad SDK switched
-      # off — a green build earning nothing. This runs before the URL is
-      # resolved, because it decides whether that URL can earn at all.
-      #
-      # A first deploy may defer the custom domain, ads.txt and CLID through a
-      # dated window in monetization-bootstrap.json, since all three need a live
-      # URL to obtain. Without a CNAME the site deploys on the Pages address this
-      # repo is assigned, which is a real target but one no ad platform can
-      # verify. The window warns in the log on every run that uses it, and after
-      # its deadline this step refuses the deploy by itself.
-      - name: Check the site can actually earn
-        env:
-          CUSTOM_DOMAIN: ${{ vars.CUSTOM_DOMAIN }}
+      # Playgama ads reach the game through the play page, which loads Playgama's
+      # ad SDK only when CLID holds a partner channel id. An empty CLID is a
+      # supported state — the game plays, ads off — so it is reported rather than
+      # failing the deploy; a malformed or placeholder id does fail, because it
+      # would load an SDK that cannot attribute anything. No domain or ads.txt is
+      # needed for the ads themselves.
+      - name: Check Playgama ads can run
         run: bun run check:monetization
 
       # Works out where the site will actually be served from, because both the

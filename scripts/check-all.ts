@@ -18,7 +18,6 @@
  *   test:runtime      a build whose ads cannot complete never passes, on desktop or on a phone
  *   test:play-ads     the built play page hands the game to the ads wrap host
  *   test:dev          the dev server's play page mounts the dev-only build
- *   test:bootstrap    the first-deploy window closes on its own
  *   test:help         every command still answers --help and refuses what it does not know
  *   check:builds      every released build still matches its recorded digest, and its approval is a real record
  *   test:approvals    a shared, backdated or placeholder approval is refused
@@ -65,7 +64,6 @@ const CHAIN: Step[] = [
     script: "test:dev",
     what: "the dev server's play page mounts the dev-only build on the mock platform",
   },
-  { script: "test:bootstrap", what: "the first-deploy window closes on its own" },
   { script: "test:help", what: "every command still answers --help and refuses bad options" },
   {
     script: "check:builds",
@@ -90,7 +88,7 @@ const CHAIN: Step[] = [
   },
   {
     script: "check:monetization",
-    what: "the deploy can earn: custom domain, ads.txt, Playgama channel id",
+    what: "Playgama ads can run: the channel id is well formed, or reported off while it is empty",
   },
   { script: "check:size", what: "dist/ fits the fixed 25 MB deploy budget", needs: "dist" },
 ];
@@ -109,7 +107,7 @@ function usage(): void {
       bold("Usage"),
       "  bun run check:all",
       "",
-      "  Runs the sixteen verification steps a push would run, in the same order,",
+      "  Runs the fifteen verification steps a push would run, in the same order,",
       "  and stops at the first one that fails.",
       "  check:size is skipped when there is no dist/ to measure.",
       "",

@@ -25,7 +25,6 @@
     "test:runtime": "bun scripts/test-runtime-gate.ts",
     "test:play-ads": "bun scripts/test-play-ads.ts",
     "test:dev": "bun scripts/test-dev-fixture.ts",
-    "test:bootstrap": "bun scripts/test-bootstrap-window.ts",
     "test:help": "bun scripts/test-help.ts",
     "check:size": "bun scripts/check-size.ts",
     "check:all": "bun scripts/check-all.ts",

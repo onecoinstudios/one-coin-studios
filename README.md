@@ -90,49 +90,25 @@ bun run package:game games/<slug> --pin 0.9.0
 `--pin` moves the page to an earlier approved release and refuses a staged one.
 `dist/` carries every approved version, so a rollback ships no new game bytes.
 
-## First deploy: the Pages address, then a dated window
+## Playgama ads need a channel id, not a domain
 
-GitHub Pages gives this repo an address the moment the workflow publishes it —
-`https://onecoinstudios.github.io/one-coin-studios/` — and that address is the
-first deploy's target. `check:monetization` treats it as a real site with a real
-deployable origin, but not as one that can earn: no ad platform can verify a
-`github.io` hostname for your account, so it stays deferred until you own a
-domain. The seller line in `ads.txt` only exists after the ad console verifies
-the domain, and it verifies the domain by loading the live site — so the order
-is fixed, and the check enforces it:
+The game's ads are Playgama's: the build calls the Bridge's `interstitial` and
+`rewarded` placements, and on Playgama's own pages Playgama supplies the ad
+context. On this site the play page loads Playgama's ad SDK and wrap host only
+when `CLID` in `src/games.ts` holds your partner channel id; while it is empty
+the page still plays the game, with ads off and no third-party scripts.
 
-1. **Address.** Without a `CNAME` (or `CUSTOM_DOMAIN`) the site deploys on the
-   Pages hostname. Commit `CNAME` with the bare hostname when you own one, and
-   Pages moves there.
-2. **Window.** Commit `monetization-bootstrap.json`:
+`check:monetization` watches exactly that switch. An empty id is reported as
+**OFF** and the deploy is allowed — the game is playable, ads simply do not run.
+A well-formed id passes and names the channel the ads will be attributed to. A
+placeholder or malformed id fails, because it would load an SDK that cannot
+attribute an impression.
 
-   ```json
-   { "deadline": "2026-12-15", "reason": "waiting on the ad console to verify the domain" }
-   ```
-
-   The deadline must be at most 21 days out and the reason must say what is
-   awaited. That deploy goes live with the ad SDK off and no seller declared: it
-   exists to give the console and Playgama a URL they can open, and it covers a
-   pending custom domain along with `ads.txt` and the channel id. It earns
-   nothing, and the Actions log carries a warning on the run that used it.
-3. **Verify, then write.** Verify the domain in the ad console and commit
-   `public/ads.txt`:
-
-   ```
-   google.com, pub-<your publisher id>, DIRECT, f08c47fec0942fa0
-   ```
-
-   Create the Playgama channel and paste its id into `src/games.ts`
-   (`export const CLID = "…"`).
-4. **Close the window.** Delete `monetization-bootstrap.json`. Every later
-   deploy must print "The deploy can earn".
-
-What a window never covers: a repo with no Pages address to publish at all, a
-`CNAME` that is wrong (a `github.io` hostname, a URL, a placeholder), an
-`ads.txt` that exists but is wrong (placeholder id, comments only, bad relation,
-bad tag id), a placeholder `CLID`, an expired deadline, one past the cap, or a
-leftover window after everything is set. "Not obtained yet" is the only
-deferrable state, so the bootstrap cannot become where a placeholder lives.
+A custom domain and a root `ads.txt` belong to Playgama Ad's separate
+self-hosted earning programme (publisher id, Google Ad Exchange, payouts), which
+this site does not use. They are not needed for the ads in the game, so they are
+not gated: commit `CNAME` (or set `CUSTOM_DOMAIN`) when you have a domain and
+Pages moves there, and the workflow's origin rewrite follows it.
 
 ## What runs on every push to `main`
 
@@ -144,7 +120,6 @@ deferrable state, so the bootstrap cannot become where a placeholder lives.
 | `test:runtime` | a build whose interstitial or rewarded ad cannot complete on desktop or on a phone is refused (skips without a browser) |
 | `test:play-ads` | the built play page gives the game `platform_id=standalone` and the wrap host the channel id, game id and frame origin, then falls back to a plain playable frame when either script fails (skips without a browser) |
 | `test:dev` | the dev server's play page mounts the dev-only build from `games/` on the mock platform, with no console warnings or errors (skips without a browser) |
-| `test:bootstrap` | the first-deploy window expires, caps and refuses on its own |
 | `test:help` | every command still prints `--help`/`-h` and refuses options it does not know |
 | `check:builds` | released builds still match their recorded digests, and each approval is a real record — unique, dated on or after its release, never a placeholder |
 | `test:approvals` | a shared approval reference, one dated before its release, or a fixture/placeholder reference is refused |
@@ -152,7 +127,7 @@ deferrable state, so the bootstrap cannot become where a placeholder lives.
 | `test:cards` | an approved release off the slate is refused, a staged one is not, and the checked-in page still passes |
 | `test:published` | an approved build, its assets and the Bridge config beside it resolve under `/one-coin-studios/` **and** at `/` for a custom domain, and `ads.txt` stays absent (synthetic approval in a temp copy) |
 | `test:origin` | the deploy's rewrite of `https://example.com` to the real Pages origin replaces every canonical, OG, JSON-LD, `sitemap.xml` and `robots.txt` URL, refuses a placeholder it missed, and is idempotent (temp fixture + a copy of `dist/`) |
-| `check:monetization` | the deploy can earn: domain, `ads.txt`, `CLID` |
+| `check:monetization` | Playgama ads can run: the channel id is well formed, or reported off while it is empty (no domain or `ads.txt` is needed) |
 | `check:size` | `dist/` fits the fixed 25 MB budget (`--release` enforces the same number first) |
 
 The workflow then rewrites `https://example.com` to the real origin, writes
