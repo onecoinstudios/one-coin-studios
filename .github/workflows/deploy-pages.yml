@@ -48,9 +48,9 @@ jobs:
       # not. A miss only means the browser runs, so a cold cache is safe.
       #
       # Restore and save are separate steps on purpose. actions/cache writes in a
-      # post-step, and a post-step does not run once the job has failed — which,
-      # until the domain and ads.txt exist, the monetization check makes every
-      # run do. Split, the save can be told to run anyway.
+      # post-step, and a post-step does not run once the job has failed — which
+      # any red step would otherwise cause. Split, the save can be told to run
+      # anyway.
       - name: Restore runtime-gate results
         id: gate-cache
         uses: actions/cache/restore@v4
