@@ -1,30 +1,3 @@
 {
-  "games": [
-    {
-      "slug": "test-build",
-      "active": "",
-      "releases": [
-        {
-          "version": "1.0.0",
-          "releasedAt": "2026-11-29",
-          "digest": "sha256:5b8491a529c678c6ed6b0fba7930a11ed3a127793c2574774fb12a0a42f42a4f",
-          "archive": "builds/test-build-1.0.0.zip",
-          "archiveSha256": "sha256:98f78326f0a8462d41668fd139083662c1e9dd83a921657b7034d889b6cf860a",
-          "files": 4,
-          "bytes": 402587,
-          "approval": null
-        },
-        {
-          "version": "1.0.1",
-          "releasedAt": "2026-11-29",
-          "digest": "sha256:2c37513140d91656820981816aafc9855a50e0594b823649b9048d6b42200ef8",
-          "archive": "builds/test-build-1.0.1.zip",
-          "archiveSha256": "sha256:d5f2cc94dd8419391ec31e1421dd1ee6b259b236e8012bb7e239a81af24cc948",
-          "files": 4,
-          "bytes": 402632,
-          "approval": null
-        }
-      ]
-    }
-  ]
+  "games": []
 }

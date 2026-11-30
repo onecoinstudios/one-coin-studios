@@ -153,6 +153,9 @@ function usage(): void {
       "desktop window and again at a phone viewport with touch. Any failure leaves",
       "no archive behind. Needs Chrome/Chromium (set CHROME_PATH to choose one).",
       "",
+      "  A repo with no released builds yet passes: there is nothing to gate, and",
+      "  a test build used only by the dev server never lives under public/.",
+      "",
       "Exits 0 when every folder is submittable, 1 when a check fails.",
     ].join("\n"),
   );
@@ -815,6 +818,17 @@ async function releaseGame(
 
 /* ------------------------------- all mode ------------------------------ */
 
+/** True when there is a <slug>/<version>/ row under root/builds, config or not. */
+function hasVersionFolders(root: string): boolean {
+  const builds = join(root, "builds");
+  if (!existsSync(builds)) return false;
+  return readdirSync(builds, { withFileTypes: true }).some(
+    (slug) =>
+      slug.isDirectory() &&
+      readdirSync(join(builds, slug.name), { withFileTypes: true }).some((entry) => entry.isDirectory()),
+  );
+}
+
 async function runAll(root: string, noRuntime: boolean, repoRoot: string): Promise<number> {
   const folders = findGameFolders(root);
   const label = basename(root);
@@ -824,6 +838,14 @@ async function runAll(root: string, noRuntime: boolean, repoRoot: string): Promi
   let reused = 0;
 
   if (folders.length === 0) {
+    // Before the first release, public/builds holds nothing at all, and a
+    // vacuous pass is the honest answer: there is no game to gate yet. A folder
+    // under builds/ that no config was found in is the failure this check is
+    // for — a half-unpacked or stale release must not vanish from the gate.
+    if (!hasVersionFolders(root)) {
+      console.log(dim(`\nNo game builds under ${root} yet — nothing to gate.\n`));
+      return 0;
+    }
     console.error(red(`\nNo build folders under ${root}`));
     console.error(
       dim(

@@ -16,7 +16,8 @@
  * it, and the runtime gate cannot see this lane at all because qa_tool is the
  * game's platform there, not a wrap host.
  *
- * So this builds the real site with a channel id and an approved release, then
+ * So this builds the real site with a channel id, stages the dev-only Bridge
+ * build from games/test-build as an approved release in that throwaway copy, then
  * loads the built play page in headless Chrome. The two Playgama scripts are
  * served by the fixture — the page has to ask playgama.com for them, in order,
  * and nothing here depends on the network — and the stub wrap host records the
@@ -44,15 +45,15 @@
 import {
   cpSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
-  readdirSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 import { Cdp, findBrowser, readDevtoolsUrl } from "./lib/runtime-gate.ts";
 
@@ -62,8 +63,9 @@ function usage(): void {
       "Usage",
       "  bun run test:play-ads",
       "",
-      "  Builds the site in a throwaway copy with a channel id and an approved",
-      "  release, serves dist/ and loads the play page in headless Chrome with the",
+      "  Builds the site in a throwaway copy with a channel id and the dev build",
+      "  staged as an approved release, serves dist/ and loads the play page in",
+      "  headless Chrome with the",
       "  Playgama scripts stubbed. Proves the game frame carries",
       "  platform_id=standalone, that the ads SDK loads before the wrap host, and",
       "  that the host is initialised with that channel id, game id and the",
@@ -90,8 +92,10 @@ if (unknownOption) {
 
 const repoRoot = resolve(import.meta.dir, "..");
 
-/** The slate entry the fixture publishes; any real game would do as well. */
+/** The slate entry the fixture stages. It is dev-only: no release exists for it. */
 const GAME = "test-build";
+/** The version the fixture writes into its temp ledger for that build. */
+const VERSION = "1.0.1";
 /** The channel the fixture writes into src/games.ts, and the one init must see. */
 const CHANNEL = "one-coin-studio-channel";
 /** How long the page gets to mount, load both scripts and initialise the host. */
@@ -197,36 +201,6 @@ if (!browser) {
   process.exit(0);
 }
 
-/** The newest build of the fixture game that is actually in the repo. */
-function newestBuild(): string | null {
-  const root = join(repoRoot, "public", "builds", GAME);
-  if (!existsSync(root)) return null;
-  const versions = readdirSync(root)
-    .filter(
-      (version) =>
-        existsSync(join(root, version, "index.html")) &&
-        existsSync(join(root, version, "playgama-bridge-config.json")),
-    )
-    .sort((a, b) => {
-      const left = a.split(".").map(Number);
-      const right = b.split(".").map(Number);
-      for (let i = 0; i < Math.max(left.length, right.length); i += 1) {
-        const diff = (left[i] ?? 0) - (right[i] ?? 0);
-        if (diff !== 0) return diff;
-      }
-      return 0;
-    });
-  return versions.at(-1) ?? null;
-}
-
-const version = newestBuild();
-if (!version) {
-  console.error(
-    `\nNo build of ${GAME} under public/builds — the fixture needs one approved build to serve.\n`,
-  );
-  process.exit(1);
-}
-
 const tmp = mkdtempSync(join(tmpdir(), "play-ads-"));
 const dist = join(tmp, "dist");
 
@@ -240,6 +214,16 @@ try {
   cpSync(join(repoRoot, "src"), join(tmp, "src"), { recursive: true });
   cpSync(join(repoRoot, "play"), join(tmp, "play"), { recursive: true });
   cpSync(join(repoRoot, "public"), join(tmp, "public"), { recursive: true });
+  // The build under test is the dev fixture in games/test-build: the repo keeps
+  // no release of it, so the fixture stages it here as one. That is also why
+  // public/builds no longer carries a copy that CI would gate on every run.
+  const staged = join(tmp, "public", "builds", GAME, VERSION);
+  mkdirSync(dirname(staged), { recursive: true });
+  cpSync(join(repoRoot, "games", GAME), staged, { recursive: true });
+  if (!existsSync(join(staged, "index.html"))) {
+    console.error(`\nNo games/${GAME} to stage — the fixture needs the dev build to serve.\n`);
+    process.exit(1);
+  }
   cpSync(join(repoRoot, "index.html"), join(tmp, "index.html"));
   cpSync(join(repoRoot, "vite.config.ts"), join(tmp, "vite.config.ts"));
   // Vite builds with the repo's own toolchain, not an installed copy of one.
@@ -263,13 +247,13 @@ try {
     games: [
       {
         slug: GAME,
-        active: version,
+        active: VERSION,
         releases: [
           {
-            version,
+            version: VERSION,
             releasedAt: "2026-01-01",
             digest: "sha256:fixture",
-            archive: `builds/${GAME}-${version}.zip`,
+            archive: `builds/${GAME}-${VERSION}.zip`,
             archiveSha256: "sha256:fixture",
             files: 0,
             bytes: 0,
@@ -297,7 +281,7 @@ try {
   });
   const buildOut = `${build.stdout.toString()}${build.stderr.toString()}`.trim();
   const pageExists = existsSync(join(dist, "play", "index.html"));
-  report(`the site builds the play page (${GAME} ${version})`, build.exitCode === 0 && pageExists, buildOut);
+  report(`the site builds the play page (${GAME} ${VERSION})`, build.exitCode === 0 && pageExists, buildOut);
   if (!pageExists) {
     console.log(`\nThe site did not build, so the play page could not be loaded.\n`);
     process.exit(1);
@@ -472,7 +456,7 @@ try {
   report(
     "the play page mounts the approved build",
     Boolean(frameUrl) &&
-      frameUrl?.pathname === `/builds/${GAME}/${version}/index.html` &&
+      frameUrl?.pathname === `/builds/${GAME}/${VERSION}/index.html` &&
       state?.frame?.id === "game-iframe",
     them(),
   );
@@ -483,7 +467,7 @@ try {
   );
   report(
     "the frame is the pinned release, not a staged build",
-    state?.frame?.staged === "false" && state?.frame?.build === version,
+    state?.frame?.staged === "false" && state?.frame?.build === VERSION,
     them(),
   );
   report(
@@ -560,7 +544,7 @@ try {
   report(
     "a failed wrap host keeps the game mounted on the same build",
     Boolean(hostDown.url) &&
-      hostDown.url?.pathname === `/builds/${GAME}/${version}/index.html` &&
+      hostDown.url?.pathname === `/builds/${GAME}/${VERSION}/index.html` &&
       hostDown.page?.frame?.id === "game-iframe",
     hostDown.detail(),
   );
@@ -591,7 +575,7 @@ try {
   report(
     "a failed ads SDK keeps the game mounted on the same build",
     Boolean(sdkDown.url) &&
-      sdkDown.url?.pathname === `/builds/${GAME}/${version}/index.html` &&
+      sdkDown.url?.pathname === `/builds/${GAME}/${VERSION}/index.html` &&
       sdkDown.page?.frame?.id === "game-iframe",
     sdkDown.detail(),
   );

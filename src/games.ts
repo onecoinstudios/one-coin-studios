@@ -58,26 +58,42 @@ export function pinnedBuild(slug: string): { version: string; url: string } | nu
 }
 
 /**
- * The newest staged release, approved or not. Only the dev server uses this:
- * working on the wrapper lane should not need a Playgama review. src/play.ts
- * refuses staged builds in a production build, so this cannot leak.
+ * Builds that exist for the dev server and the play-page fixture only.
+ *
+ * They are not releases: nothing here is in releases.json, nothing is copied
+ * into public/builds, and the CI gate never sees them — which is why the repo
+ * can carry a Bridge test build without it counting as an unshippable game or
+ * landing in a deploy candidate. `bun run dev`, open play/?game=<slug>, and the
+ * wrapper lane runs against a real Bridge in a real frame before Playgama has
+ * approved anything.
+ */
+const DEV_BUILDS: Record<string, { version: string; url: string }> = {
+  "test-build": { version: "dev", url: "games/test-build/index.html" },
+};
+
+/**
+ * What the dev server may put in the frame: the newest staged release if the
+ * ledger has one, otherwise a dev-only build. src/play.ts refuses both in a
+ * production build, so neither can leak to players.
  */
 export function stagedBuild(slug: string): { version: string; url: string } | null {
   const game = ledger.games.find((entry) => entry.slug === slug);
-  if (!game || game.releases.length === 0) return null;
+  if (game && game.releases.length > 0) {
+    const release =
+      game.releases.find((entry) => entry.version === game.active) ?? game.releases[game.releases.length - 1];
+    return { version: release.version, url: `builds/${slug}/${release.version}/index.html` };
+  }
 
-  const release =
-    game.releases.find((entry) => entry.version === game.active) ?? game.releases[game.releases.length - 1];
-  return { version: release.version, url: `builds/${slug}/${release.version}/index.html` };
+  return DEV_BUILDS[slug] ?? null;
 }
 
 const SLATE: Array<{ slug: string; title: string }> = [
   { slug: "lucky-nines", title: "Lucky Nines" },
   { slug: "market-day", title: "Market Day" },
   { slug: "skyway-sprint", title: "Skyway Sprint" },
-  // Not a real title: the in-repo Bridge test build, so the play page and the
-  // wrap-host lane can be exercised without a shipped game. It is never
-  // approved, so it is never deployed — only the dev server serves it.
+  // Not a real title: the Bridge test build in games/test-build, so the play
+  // page and the wrap-host lane can be exercised without a shipped game. It has
+  // no release in the ledger, so it is never deployed and never gated.
   { slug: "test-build", title: "Bridge test build" },
 ];
 

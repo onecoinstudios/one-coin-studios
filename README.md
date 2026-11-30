@@ -14,6 +14,11 @@ bun run build        # tsc + vite + prune dist/ to approved builds
 Needs Bun and Chrome/Chromium for the runtime gate (`CHROME_PATH` to point at a
 specific one).
 
+`bun run dev` also serves the Bridge test build from `games/test-build` at
+`play/?game=test-build`. It is dev-only: it has no release in `releases.json`, so
+it never reaches `public/builds/`, the CI gate or a deploy — `test:play-ads`
+stages its own copy in a throwaway site.
+
 ## Adding a game
 
 1. Unzip the Playgama export into `games/<slug>/`: `index.html` at the folder
