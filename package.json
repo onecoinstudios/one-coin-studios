@@ -29,6 +29,8 @@
     "test:dev": "bun scripts/test-dev-fixture.ts",
     "test:help": "bun scripts/test-help.ts",
     "check:size": "bun scripts/check-size.ts",
+    "check:404": "bun scripts/check-404.ts",
+    "test:links": "bun scripts/test-links.ts",
     "check:all": "bun scripts/check-all.ts",
     "test:published": "bun scripts/test-published-build.ts",
     "test:origin": "bun scripts/test-origin-rewrite.ts",

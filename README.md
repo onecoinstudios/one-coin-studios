@@ -11,6 +11,13 @@ games they describe. Research is not deployed: the site is five page folders
 (`index.html`, `games/`, `studio/`, `contact/`, `play/`) plus `public/`, and
 `research/` is excluded from the page routes.
 
+A sixth entry, the root `404.html`, is what Pages serves for any missing path.
+It is a build entry rather than a file in `public/` so it gets the bundled
+stylesheet and base-prefixed links: a verbatim copy could name neither, and it
+is served at whatever depth the visitor mistyped. `check:404` reads the built
+file and fails if any URL on it is relative, drops the base, or points at a page
+the build does not emit.
+
 ```
 bun install
 bun run dev          # vite dev server, serves staged builds too
@@ -229,11 +236,13 @@ Pages moves there, and the workflow's origin rewrite follows it.
 | `test:approvals` | a shared approval reference, one dated before its release, or a fixture/placeholder reference is refused |
 | `check:showcase` | `src/games.json` can render cards: required fields, a thumbnail on disk, unique slugs, an https embed with a `clid`, no public playgama.com page, and a card for every approved release |
 | `test:showcase` | an embed with no `clid`, the public game page, a missing thumbnail, a duplicate slug and an http wrap URL are each refused, and the checked-in file passes |
-| `test:published` | an approved build, its assets and the Bridge config beside it resolve under `/one-coin-studios/` **and** at `/` for a custom domain, and `ads.txt` stays absent (synthetic approval in a temp copy) |
+| `test:published` | an approved build, its assets and the Bridge config beside it resolve under `/one-coin-studios/` **and** at `/` for a custom domain, each shape answers a missing path several segments deep with the branded not-found page whose URLs are rooted at that base and resolve, and `ads.txt` stays absent (synthetic approval in a temp copy) |
 | `test:embeds` | a Playgama Partners embed URL is framed verbatim — every query parameter kept — only when it is https with a non-empty `clid`, and the frame allows autoplay/fullscreen/gamepad with no `sandbox` |
 | `check:brand` | the mark, its 64 and 144px page copies, the favicons, touch icon and manifest all exist at the pixel size they are used at, each page draws the mark from the copy cut for its display size (never the 512px manifest icon), alpha survives where it matters, the mark is the only 512px asset, no file has outgrown `scripts/lib/brand-budgets.json`, and the logo still matches the hash recorded when the set was generated |
 | `test:origin` | the deploy's rewrite of `https://example.com` to the real Pages origin replaces every canonical, OG, JSON-LD, `sitemap.xml` and `robots.txt` URL, refuses a placeholder it missed, and is idempotent (temp fixture + a copy of `dist/`) |
 | `check:monetization` | Playgama ads can run: the channel id is well formed, or reported off while it is empty (no domain or `ads.txt` is needed) |
+| `check:404` | the built not-found page sits at the publish root, every URL on it is absolute and carries the deploy's base so it works at any depth, each one resolves inside `dist/`, and the pages it links to are pages the build emits |
+| `test:links` | every internal link and asset URL on every built page resolves, and every anchor names a real `id` (on the page itself, or on the page a fragment points into), so a renamed route fails from each page's nav, not only the page that changed |
 | `check:size` | `dist/` fits the fixed 25 MB budget (`--release` enforces the same number first) |
 
 The workflow then rewrites `https://example.com` to the real origin, writes

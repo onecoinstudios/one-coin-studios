@@ -28,6 +28,10 @@
  *   - the staged build's index.html, bridged beside its playgama-bridge-config
  *   - every script and link the build's own page declares
  *   - robots.txt, and the ads.txt that must still be absent
+ *   - the branded not-found page, fetched the way a visitor reaches it: as the
+ *     answer to a path that does not exist, several segments deep, whose own
+ *     URL carries no base — so every link on it has to, and has to resolve in
+ *     whichever shape was built
  *
  * The synthetic approval exists only in the temp copy: it is written there,
  * never to this repo, and the copy is deleted on the way out. No console value
@@ -39,6 +43,8 @@
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+
+import { pageRoutes } from "./lib/page-routes.ts";
 
 const SLUG = "lucky-nines";
 const VERSION = "1.0.0";
@@ -58,7 +64,8 @@ function usage(): void {
       "",
       "  Approves a build in a throwaway copy of the repo, then builds and serves it",
       "  twice — under /one-coin-studios/ and at the root — fetching the play page,",
-      "  the staged build, its assets and the bridge config beside it from each.",
+      "  the staged build, its assets and the bridge config beside it from each, and",
+      "  the not-found page both shapes answer a missing path with.",
       "  The approval is synthetic and confined to the temp copy; nothing is",
       "  written to this repo.",
       "",
@@ -79,6 +86,11 @@ if (unknownOption) {
 }
 
 const repoRoot = resolve(import.meta.dir, "..");
+
+/** The URLs the site's pages are served at, carrying one shape's base. */
+function routesUnder(base: string): Set<string> {
+  return new Set(pageRoutes(repoRoot).map((route) => `${base}${route.slice(1)}`));
+}
 
 let failures = 0;
 let assertions = 0;
@@ -108,6 +120,7 @@ function copyRepo(): void {
     "contact",
     "play",
     "index.html",
+    "404.html",
     "vite.config.ts",
     "tsconfig.json",
     "package.json",
@@ -157,6 +170,10 @@ function serve(base: string): ReturnType<typeof Bun.serve> {
       if (relative === "" || relative.endsWith("/")) relative += "index.html";
       const file = join(dist, relative);
       if (!file.startsWith(dist) || !existsSync(file) || !statSync(file).isFile()) {
+        // Pages answers a miss with dist/404.html at the shape's status, at any
+        // depth — the behaviour this fixture has to copy to prove the page.
+        const notFound = join(dist, "404.html");
+        if (existsSync(notFound)) return new Response(Bun.file(notFound), { status: 404 });
         return new Response("not found", { status: 404 });
       }
       return new Response(Bun.file(file));
@@ -272,6 +289,64 @@ async function probe({ base, label }: { base: string; label: string }): Promise<
 
     const robots = await get(origin, at("robots.txt"));
     report(`${where} robots.txt is served`, robots.status === 200, `-> ${robots.status}`);
+
+    // The not-found page is the one page whose address is never the one it is
+    // served at: Pages hands it over for whatever the visitor mistyped, several
+    // segments deep, so a relative link on it resolves against that missing
+    // path and 404s again. Fetching it as a miss under this shape's base is the
+    // only way to see that — a build proves one base at a time.
+    const missPath = at("games/nope/");
+    const miss = await get(origin, missPath);
+    report(
+      `${where} a missing path is answered by the branded not-found page`,
+      miss.status === 404 && miss.text.includes("That page isn't here"),
+      `GET ${missPath} -> ${miss.status}, body starts ${miss.text.trim().slice(0, 60)}`,
+    );
+
+    const declared = refs(miss.text);
+    // A relative URL is the failure this page cannot afford: served at
+    // /<base>/games/nope/, "games/" resolves to /<base>/games/nope/games/ and
+    // 404s again. refs() has already dropped anchors and mailto:. It only exists
+    // under the project path, where the base is not empty.
+    const relativeRefs = declared.filter((ref) => !ref.startsWith("/") && !/^[a-z][a-z0-9+.-]*:/i.test(ref));
+    report(
+      `${where} the not-found page carries no relative URL`,
+      relativeRefs.length === 0,
+      `relative: ${relativeRefs.join(", ")} — these resolve against the mistyped path`,
+    );
+
+    const offered = declared.filter((ref) => ref.startsWith("/") && !ref.startsWith("//"));
+    const misrooted =
+      base === "/"
+        ? offered.filter((ref) => ref.includes("/one-coin-studios"))
+        : offered.filter((ref) => !ref.startsWith(base));
+    report(
+      `${where} every URL on the not-found page is rooted at ${base}`,
+      offered.length >= 4 && misrooted.length === 0,
+      misrooted.length > 0 ? misrooted.join(", ") : `only ${offered.length} internal URLs found`,
+    );
+
+    const unresolved: string[] = [];
+    for (const ref of offered) {
+      const target = await get(origin, ref);
+      if (target.status !== 200) unresolved.push(`${ref} -> ${target.status}`);
+    }
+    report(
+      `${where} every link the not-found page offers resolves`,
+      unresolved.length === 0,
+      unresolved.join("\n"),
+    );
+
+    const known = routesUnder(base);
+    const pageLinks = offered.filter((ref) => ref === base || ref.endsWith("/"));
+    const strangers = pageLinks.filter((ref) => !known.has(ref));
+    report(
+      `${where} it points only at pages this build emits`,
+      pageLinks.includes(at("games/")) && strangers.length === 0,
+      strangers.length > 0
+        ? `not a page: ${strangers.join(", ")}`
+        : `no link to ${at("games/")}; found ${pageLinks.join(", ")}`,
+    );
   } finally {
     server.stop(true);
   }

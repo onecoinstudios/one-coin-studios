@@ -6,7 +6,7 @@
  *
  * Every guard in this factory is its own command, and CI runs them one after
  * another (see .github/workflows/deploy-pages.yml). Running them by hand means
- * remembering seventeen names and the order, which is exactly what gets skipped at
+ * remembering nineteen names and the order, which is exactly what gets skipped at
  * the end of a long session — and then a mistyped slug or a build that no longer
  * matches its recorded digest is discovered by the push, after the commit exists.
  *
@@ -28,6 +28,8 @@
  *   test:embeds     a Playgama Partners embed is used verbatim, and only with a clid
  *   check:brand     the icons match the sizes the page and manifest use, and stay within budget
  *   check:monetization  the deploy can earn: domain, ads.txt, channel id
+ *   check:404       the not-found page is servable at any depth, and links only to pages that exist
+ *   test:links      every internal link and in-page anchor on every built page resolves
  *   check:size      dist/ fits the fixed 25 MB deploy budget
  *
  * Each step runs as `bun run <name>` — the command CI runs, not a copy of its
@@ -82,7 +84,7 @@ const CHAIN: Step[] = [
   },
   {
     script: "test:published",
-    what: "an approved build, its assets and its Bridge config resolve under both the /one-coin-studios/ path and a domain root",
+    what: "an approved build, its assets and its Bridge config resolve under both the /one-coin-studios/ path and a domain root, and each shape's not-found page is served for a miss at depth with every link rooted at that base",
   },
   {
     script: "test:origin",
@@ -99,6 +101,16 @@ const CHAIN: Step[] = [
   {
     script: "check:monetization",
     what: "Playgama ads can run: the channel id is well formed, or reported off while it is empty",
+  },
+  {
+    script: "check:404",
+    what: "the not-found page serves at any depth with absolute, base-prefixed links that all resolve, and points only at pages the build emits",
+    needs: "dist",
+  },
+  {
+    script: "test:links",
+    what: "every internal link and in-page anchor on every built page resolves, so a renamed route breaks the chain from each page's nav",
+    needs: "dist",
   },
   { script: "check:size", what: "dist/ fits the fixed 25 MB deploy budget", needs: "dist" },
 ];
@@ -117,7 +129,7 @@ function usage(): void {
       bold("Usage"),
       "  bun run check:all",
       "",
-      "  Runs the seventeen verification steps a push would run, in the same order,",
+      "  Runs the nineteen verification steps a push would run, in the same order,",
       "  and stops at the first one that fails.",
       "  check:size is skipped when there is no dist/ to measure.",
       "",

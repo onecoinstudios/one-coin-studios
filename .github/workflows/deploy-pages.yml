@@ -294,6 +294,24 @@ jobs:
       - name: Check the brand icons
         run: bun run check:brand
 
+      # GitHub Pages answers a missing path with dist/404.html, at any depth, and
+      # that is the page nobody loads on purpose: a renamed route, a dropped
+      # asset or a placeholder origin on it would look fine until a visitor
+      # mistyped an address. This reads the built file and fails if a link is
+      # relative (it would resolve against the missing path and 404 again), does
+      # not carry the base, does not resolve inside dist/, or names a page the
+      # build does not emit.
+      - name: Check the not-found page
+        run: bun run check:404
+
+      # The nav is written into every page and every card names a route by
+      # string, so nothing joins those strings to the files on disk until a
+      # visitor clicks. This crawls the built pages, resolving every internal
+      # link, asset URL and anchor against dist/, so a renamed route fails from
+      # each page's nav instead of from one page's review.
+      - name: Crawl the built links
+        run: bun run test:links
+
       # dist/ is what a player downloads, game builds included: a careless commit
       # to public/ shows up as page weight, so it fails the build here instead.
       - name: Check deploy size budget
