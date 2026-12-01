@@ -16,6 +16,10 @@
  *
  *   - every icon exists, is a real PNG or ICO, and has the pixel size the page
  *     and manifest advertise (the mark is 512, and the manifest says 512x512)
+ *   - each place the mark is drawn requests a copy cut to its display size: the
+ *     header's 64px file at 32px, the play page badge's 144px file at 72px —
+ *     never the 512px manifest mark, which costs about 80 kB for pixels nobody
+ *     sees
  *   - the logo on disk is still the one the set was cut from: build:brand
  *     records its SHA-256 in scripts/lib/brand-source.json, so replacing the
  *     artwork without regenerating fails here instead of shipping icons that
@@ -24,8 +28,7 @@
  *   - no file exceeds its budget in scripts/lib/brand-budgets.json — the same
  *     numbers build:brand enforces after it writes
  *   - the duplicate 512px file that used to ship beside the mark is gone
- *   - every /brand/ URL in both pages resolves to a file on disk, and the header
- *     and the manifest point at the one mark
+ *   - every /brand/ URL in both pages resolves to a file on disk
  *
  * Exits 0 when the icon set is usable, 1 when it is not, 2 on bad usage.
  */
@@ -40,8 +43,11 @@ const budgetPath = join(repoRoot, "scripts", "lib", "brand-budgets.json");
 const sourcePath = join(brandDir, "one-coin-logo.webp");
 const recordPath = join(repoRoot, "scripts", "lib", "brand-source.json");
 const manifestPath = join(publicDir, "site.webmanifest");
-const PAGES = ["index.html", join("play", "index.html")];
+const PLAY_PAGE = join("play", "index.html");
+const PAGES = ["index.html", PLAY_PAGE];
 const MARK = "one-coin-mark.png";
+const HEADER_MARK = "one-coin-mark-64.png";
+const BADGE_MARK = "one-coin-mark-144.png";
 
 const useColor = Boolean(process.stdout.isTTY) && !process.env.NO_COLOR;
 const paint = (code: string) => (text: string) => (useColor ? `\u001b[${code}m${text}\u001b[0m` : text);
@@ -58,11 +64,11 @@ function usage(): void {
       "  bun run check:brand",
       "",
       "  Checks the committed brand icons: every file exists at the pixel size the",
-      "  page and manifest use, the 512px mark is the only 512px asset, alpha is",
-      "  intact, no file is over its budget in scripts/lib/brand-budgets.json, and",
-      "  the logo still hashes to what build:brand recorded in",
-      "  scripts/lib/brand-source.json — so a replaced logo with a stale icon set",
-      "  fails instead of shipping.",
+      "  pages and manifest use, the pages draw the 64 and 144px copies instead of",
+      "  the 512px mark, alpha is intact, no file is over its budget in",
+      "  scripts/lib/brand-budgets.json, and the logo still hashes to what",
+      "  build:brand recorded in scripts/lib/brand-source.json — so a replaced logo",
+      "  with a stale icon set fails instead of shipping.",
       "",
       "Exits 0 when the icon set is usable, 1 when it is not, 2 on bad usage.",
     ].join("\n"),
@@ -121,7 +127,9 @@ function icoSizes(bytes: Buffer): number[] | null {
 }
 
 const EXPECTED = [
-  { file: MARK, width: 512, height: 512, alpha: true, note: "header mark and the manifest's 512px icon" },
+  { file: MARK, width: 512, height: 512, alpha: true, note: "the manifest's 512px icon" },
+  { file: HEADER_MARK, width: 64, height: 64, alpha: true, note: "the header, drawn at 32px" },
+  { file: BADGE_MARK, width: 144, height: 144, alpha: true, note: "the play page badge, drawn at 72px" },
   { file: "favicon-192.png", width: 192, height: 192, alpha: true, note: "manifest" },
   { file: "favicon-32.png", width: 32, height: 32, alpha: true, note: "tab" },
   { file: "apple-touch-icon.png", width: 180, height: 180, alpha: false, note: "iOS home screen" },
@@ -272,8 +280,29 @@ for (const page of PAGES) {
     continue;
   }
   const html = readFileSync(path, "utf8");
-  const headerMark = new RegExp(`<img[^>]+src="/brand/${MARK}"`).test(html);
-  if (!headerMark) pageProblems.push({ where: page, detail: `has no <img src="/brand/${MARK}"> for the header mark` });
+
+  // The page must draw the copy cut for its display size, and say so with the
+  // same width the stylesheet uses, so the space is reserved before it loads.
+  const draw = (file: string, width: number, what: string): Problem[] => {
+    const tag = new RegExp(`<img[^>]+src="/brand/${file}"[^>]*>`).exec(html);
+    if (!tag) {
+      return [{ where: page, detail: `has no <img src="/brand/${file}"> for the ${what} — it draws at ${width}px, so the 512px mark downloads about 80 kB for nothing` }];
+    }
+    if (!new RegExp(`width="${width}"`).test(tag[0])) {
+      return [{ where: page, detail: `${what} <img> does not declare width="${width}", the size the stylesheet draws it at` }];
+    }
+    return [];
+  };
+
+  pageProblems.push(...draw(HEADER_MARK, 32, "header mark"));
+  if (page === PLAY_PAGE) pageProblems.push(...draw(BADGE_MARK, 72, "empty-state badge"));
+
+  if (new RegExp(`<img[^>]+src="/brand/${MARK}"`).test(html)) {
+    pageProblems.push({
+      where: page,
+      detail: `draws the 512px /brand/${MARK} in an <img>; pages draw the ${HEADER_MARK} or ${BADGE_MARK} copy instead`,
+    });
+  }
 
   for (const [, url] of html.matchAll(/(?:href|src)="(\/brand\/[^"]+)"/g)) {
     const file = join(publicDir, url.replace(/^\/+/, ""));
@@ -283,7 +312,7 @@ for (const page of PAGES) {
     }
   }
 }
-check("both pages use the one mark and every /brand/ URL resolves", pageProblems);
+check("each page draws the mark from its own small copy, and every /brand/ URL resolves", pageProblems);
 
 if (problems.length === 0) {
   console.log(`\n${green(bold("Icons are in shape"))} ${dim(`— ${passed} checks passed`)}\n`);

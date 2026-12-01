@@ -287,9 +287,10 @@ jobs:
       # cut from one logo by `bun run build:brand`, and that script compresses
       # the 512px mark on the way out: a plain re-export is about 160 kB for an
       # image drawn at 32–72 px. This fails if an icon is missing, is not the
-      # size the page and manifest use, if the duplicate 512px file comes back,
-      # if a file outgrows scripts/lib/brand-budgets.json, or if the logo has
-      # changed since the set was cut (its hash is recorded by build:brand).
+      # size the page and manifest use, if a page starts pulling the 512px mark
+      # to draw at 32 or 72px, if the duplicate 512px file comes back, if a file
+      # outgrows scripts/lib/brand-budgets.json, or if the logo has changed since
+      # the set was cut (its hash is recorded by build:brand).
       - name: Check the brand icons
         run: bun run check:brand
 

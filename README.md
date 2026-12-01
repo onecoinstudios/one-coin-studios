@@ -30,8 +30,12 @@ stages its own copy in a throwaway site.
 The header mark, tab icon, touch icon and manifest icons are all cut from
 `public/brand/one-coin-logo.webp` — nothing else supplies them. Regenerate the
 set with `bun run build:brand` (needs Python 3 with Pillow); it clips the coin
-mascot to its own rim, writes the five files, and compresses the 512px mark on
-the way out, from about 160 kB down to about 84 kB. A file that lands over its
+mascot to its own rim, writes the six files, and compresses the 512px mark on
+the way out, from about 160 kB down to about 84 kB. That 512px mark is only for
+the manifest's icon entry; each place the page draws it requests a copy cut to
+its display size instead — `one-coin-mark-64.png` for the 32px header (about
+4.8 kB) and `one-coin-mark-144.png` for the 72px empty-state badge on the play
+page — rather than pulling the 84 kB download for pixels nobody sees. A file that lands over its
 budget in `scripts/lib/brand-budgets.json` is refused, and `check:brand`
 re-checks the committed files on every push, so a hand export cannot quietly
 put the heavy version back. The run also stamps the logo's SHA-256 into
@@ -200,7 +204,7 @@ Pages moves there, and the workflow's origin rewrite follows it.
 | `test:showcase` | an embed with no `clid`, the public game page, a missing thumbnail, a duplicate slug and an http wrap URL are each refused, and the checked-in file passes |
 | `test:published` | an approved build, its assets and the Bridge config beside it resolve under `/one-coin-studios/` **and** at `/` for a custom domain, and `ads.txt` stays absent (synthetic approval in a temp copy) |
 | `test:embeds` | a Playgama Partners embed URL is framed verbatim — every query parameter kept — only when it is https with a non-empty `clid`, and the frame allows autoplay/fullscreen/gamepad with no `sandbox` |
-| `check:brand` | the header mark, favicons, touch icon and manifest all exist at the pixel size they are used at, alpha survives where it matters, the mark is the only 512px asset, and no file has outgrown `scripts/lib/brand-budgets.json` |
+| `check:brand` | the mark, its 64 and 144px page copies, the favicons, touch icon and manifest all exist at the pixel size they are used at, each page draws the mark from the copy cut for its display size (never the 512px manifest icon), alpha survives where it matters, the mark is the only 512px asset, no file has outgrown `scripts/lib/brand-budgets.json`, and the logo still matches the hash recorded when the set was generated |
 | `test:origin` | the deploy's rewrite of `https://example.com` to the real Pages origin replaces every canonical, OG, JSON-LD, `sitemap.xml` and `robots.txt` URL, refuses a placeholder it missed, and is idempotent (temp fixture + a copy of `dist/`) |
 | `check:monetization` | Playgama ads can run: the channel id is well formed, or reported off while it is empty (no domain or `ads.txt` is needed) |
 | `check:size` | `dist/` fits the fixed 25 MB budget (`--release` enforces the same number first) |

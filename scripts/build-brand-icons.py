@@ -9,7 +9,9 @@ the tab, the touch icon and the manifest all show the coin alone, so this crops
 it to its own dark rim — clipping exactly on that edge removes the limbs and the
 sparkles without a visible cut — and writes:
 
-  public/brand/one-coin-mark.png      512px, transparent: header and manifest
+  public/brand/one-coin-mark.png      512px, transparent: the manifest's icon
+  public/brand/one-coin-mark-64.png    64px, transparent: the header, drawn at 32px
+  public/brand/one-coin-mark-144.png  144px, transparent: the play page badge, drawn at 72px
   public/brand/favicon-192.png        192px, transparent: manifest
   public/brand/favicon-32.png          32px, transparent: the tab
   public/brand/apple-touch-icon.png   180px on cream: iOS paints transparency black
@@ -19,6 +21,9 @@ The set is stamped with the logo it came from: every run records the source's
 SHA-256 in scripts/lib/brand-source.json, and check:brand compares that against
 the logo on disk. Replace the artwork without regenerating and the check fails,
 so a new logo cannot ship beside icons cut from the old one.
+
+The 512px mark is only for the manifest: the pages draw it at 32 and 72 px, so
+each gets a copy cut to its own size rather than the 512px file.
 
 The compression lives here and nowhere else, because this is the only script
 allowed to write these files. A straight re-export of the artwork is ~160 kB of
@@ -56,6 +61,8 @@ PADDING = 0.075  # breathing room around the coin, as a share of its diameter
 SUPERSAMPLE = 4  # the clip mask is drawn oversampled, so its edge is smooth
 CREAM = (251, 243, 226)  # --cream; the touch icon has no alpha to rely on
 SIZE = 512  # the mark's size, and what the manifest advertises
+HEADER_SIZE = 64  # 2x the 32px the header draws, so it is crisp on a retina screen
+BADGE_SIZE = 144  # 2x the 72px the play page's empty-state badge draws
 
 
 def usage():
@@ -66,8 +73,10 @@ def usage():
                 "  bun run build:brand",
                 "",
                 "  Regenerates the brand icon set in public/brand/ from",
-                "  one-coin-logo.webp: the 512px mark the header and manifest use,",
-                "  the 192 and 32px favicons, the 180px touch icon and favicon.ico.",
+                "  one-coin-logo.webp: the 512px mark the manifest uses, the 64px",
+                "  copy the header draws at 32px, the 144px copy the play badge",
+                "  draws at 72px, the 192 and 32px favicons, the 180px touch icon",
+                "  and favicon.ico.",
                 "  Records the logo's SHA-256 in scripts/lib/brand-source.json, so",
                 "  check:brand can tell whether the set still matches the artwork,",
                 "  and fails if a file lands over its budget in",
@@ -140,17 +149,25 @@ def main(argv):
 
     master = coin.resize((SIZE, SIZE), Image.LANCZOS)
 
-    # The compressed mark: smooth the render grain, cap colour precision, then
-    # drop the colour hiding under fully transparent pixels.
-    lean = master.filter(ImageFilter.MedianFilter(3))
-    red, green, blue, alpha = lean.split()
-    step = lambda value: (value // 4) * 4  # noqa: E731 - six bits a channel
-    colour = Image.merge("RGB", (red.point(step), green.point(step), blue.point(step)))
-    hidden = alpha.point(lambda value: 255 if value == 0 else 0)
-    colour.paste((0, 0, 0), mask=hidden)
-    mark = Image.merge("RGBA", (*colour.split(), alpha))
+    def lean(image):
+        """Smooth the render grain, cap colour precision, clear hidden colour."""
+        smoothed = image.filter(ImageFilter.MedianFilter(3))
+        red, green, blue, alpha = smoothed.split()
+        step = lambda value: (value // 4) * 4  # noqa: E731 - six bits a channel
+        colour = Image.merge("RGB", (red.point(step), green.point(step), blue.point(step)))
+        hidden = alpha.point(lambda value: 255 if value == 0 else 0)
+        colour.paste((0, 0, 0), mask=hidden)
+        return Image.merge("RGBA", (*colour.split(), alpha))
 
-    write(mark, "one-coin-mark.png", optimize=True, compress_level=9)
+    # Every page copy goes through the same treatment, so the small ones cannot
+    # pick up a fringe the 512px mark does not have.
+    def copy_at(size, name):
+        source = master if size == SIZE else master.resize((size, size), Image.LANCZOS)
+        write(lean(source), name, optimize=True, compress_level=9)
+
+    copy_at(SIZE, "one-coin-mark.png")
+    copy_at(HEADER_SIZE, "one-coin-mark-64.png")
+    copy_at(BADGE_SIZE, "one-coin-mark-144.png")
     write(master.resize((192, 192), Image.LANCZOS), "favicon-192.png", optimize=True)
     write(master.resize((32, 32), Image.LANCZOS), "favicon-32.png", optimize=True)
 
