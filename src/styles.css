@@ -457,6 +457,34 @@ main {
   box-shadow: var(--shadow);
 }
 
+/* The card a /games/#<slug> link lands on. The browser scrolls to the fragment on
+   its own; this says which card it was, so the jump from the lineup reads as
+   "this one" rather than as a page that happened to open part-way down. */
+.game:target {
+  animation: card-arrive 1.6s ease-out 1;
+}
+
+@keyframes card-arrive {
+  0%,
+  50% {
+    border-color: var(--gold-deep);
+    box-shadow: 0 0 0 4px var(--gold), var(--shadow);
+  }
+  100% {
+    border-color: var(--line);
+    box-shadow: 0 0 0 4px rgba(253, 185, 43, 0), var(--shadow);
+  }
+}
+
+/* No motion, but still a mark on the card that was linked to. */
+@media (prefers-reduced-motion: reduce) {
+  .game:target {
+    animation: none;
+    border-color: var(--gold-deep);
+    box-shadow: 0 0 0 4px var(--gold), var(--shadow);
+  }
+}
+
 .cover {
   aspect-ratio: 16 / 9;
   background: linear-gradient(135deg, rgba(253, 185, 43, 0.35), rgba(240, 165, 18, 0.15));
