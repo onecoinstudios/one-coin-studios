@@ -36,8 +36,9 @@ Every route is a real file at its own URL, so no host needs rewrite rules:
 Each page carries its own copy of the header and footer (there is no template
 engine, and a build-time include would be one more thing to keep working), and
 loads `src/site.ts` for the stylesheet and the mobile menu. Adding a page is a
-directory with an `index.html`: `vite.config.ts` turns it into a route on the
-next build, and `check:brand` starts checking its icons with no edit.
+directory with an `index.html`: the discovery in `scripts/lib/page-routes.ts`
+turns it into a route on the next build, and `check:brand` checks its icons from
+that same list — no second list to keep in sync.
 
 `bun run dev` also serves the Bridge test build from `games/test-build` at
 `play/?game=test-build`. It is dev-only: it has no release in `releases.json`, so

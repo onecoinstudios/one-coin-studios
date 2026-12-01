@@ -28,13 +28,17 @@
  *   - no file exceeds its budget in scripts/lib/brand-budgets.json — the same
  *     numbers build:brand enforces after it writes
  *   - the duplicate 512px file that used to ship beside the mark is gone
- *   - every /brand/ URL in both pages resolves to a file on disk
+ *   - every page the build emits (found the same way vite.config.ts finds
+ *     routes, in scripts/lib/page-routes.ts) draws the mark from the copy cut
+ *     for its display size, and every /brand/ URL it names resolves
  *
  * Exits 0 when the icon set is usable, 1 when it is not, 2 on bad usage.
  */
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
+
+import { pageFiles } from "./lib/page-routes.ts";
 
 const repoRoot = resolve(import.meta.dir, "..");
 const publicDir = join(repoRoot, "public");
@@ -43,8 +47,10 @@ const budgetPath = join(repoRoot, "scripts", "lib", "brand-budgets.json");
 const sourcePath = join(brandDir, "one-coin-logo.webp");
 const recordPath = join(repoRoot, "scripts", "lib", "brand-source.json");
 const manifestPath = join(publicDir, "site.webmanifest");
+// Discovered, not listed: a new page folder is checked with no edit here.
+const PAGES = pageFiles(repoRoot);
+// Only the play page carries the empty-state badge; the rest are studio pages.
 const PLAY_PAGE = join("play", "index.html");
-const PAGES = ["index.html", join("games", "index.html"), join("studio", "index.html"), join("contact", "index.html"), PLAY_PAGE];
 const MARK = "one-coin-mark.png";
 const HEADER_MARK = "one-coin-mark-64.png";
 const BADGE_MARK = "one-coin-mark-144.png";

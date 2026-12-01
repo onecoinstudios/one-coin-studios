@@ -231,6 +231,13 @@ try {
   }
   cpSync(join(repoRoot, "index.html"), join(tmp, "index.html"));
   cpSync(join(repoRoot, "vite.config.ts"), join(tmp, "vite.config.ts"));
+  // The config imports the page discovery shared with check:brand, so the copy
+  // needs that module or the fixture's build fails before it renders anything.
+  mkdirSync(join(tmp, "scripts", "lib"), { recursive: true });
+  cpSync(
+    join(repoRoot, "scripts", "lib", "page-routes.ts"),
+    join(tmp, "scripts", "lib", "page-routes.ts"),
+  );
   // Vite builds with the repo's own toolchain, not an installed copy of one.
   symlinkSync(join(repoRoot, "node_modules"), join(tmp, "node_modules"), "dir");
 

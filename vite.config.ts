@@ -1,14 +1,9 @@
-import { existsSync, readdirSync } from "node:fs";
-import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig, type Plugin } from "vite";
 
-const root = fileURLToPath(new URL(".", import.meta.url));
+import { pageEntries } from "./scripts/lib/page-routes.ts";
 
-// Directories that are never routes: sources, build output, research notes and
-// dot-folders. research/ is listed explicitly so a pasted index.html there
-// cannot become a public page.
-const NOT_ROUTES = new Set(["src", "public", "dist", "node_modules", "research"]);
+const root = fileURLToPath(new URL(".", import.meta.url));
 
 /**
  * Static routes are real directories with a real index.html:
@@ -18,23 +13,9 @@ const NOT_ROUTES = new Set(["src", "public", "dist", "node_modules", "research"]
  *
  * Because every page is a file at its own URL, no host needs rewrite rules and
  * GitHub Pages serves them as-is. To add a page, create the directory with an
- * index.html and rebuild — nothing to register here.
+ * index.html and rebuild — the discovery in scripts/lib/page-routes.ts picks it
+ * up here and in check:brand.
  */
-function pageEntries(): Record<string, string> {
-  // Named "index" deliberately: it keeps the emitted chunk names identical to
-  // what the Freebuff Sites deploy already publishes (index-<hash>.js).
-  const entries: Record<string, string> = { index: resolve(root, "index.html") };
-
-  for (const entry of readdirSync(root, { withFileTypes: true })) {
-    if (!entry.isDirectory() || entry.name.startsWith(".") || NOT_ROUTES.has(entry.name)) {
-      continue;
-    }
-    const page = resolve(root, entry.name, "index.html");
-    if (existsSync(page)) entries[entry.name] = page;
-  }
-
-  return entries;
-}
 
 /**
  * Vite rebases the `src`/`href` of assets with `base`, but not plain page
@@ -75,7 +56,7 @@ export default defineConfig(() => ({
     outDir: "dist",
     emptyOutDir: true,
     rollupOptions: {
-      input: pageEntries(),
+      input: pageEntries(root),
     },
   },
 }));
