@@ -6,7 +6,7 @@
  *
  * Every guard in this factory is its own command, and CI runs them one after
  * another (see .github/workflows/deploy-pages.yml). Running them by hand means
- * remembering thirteen names and the order, which is exactly what gets skipped at
+ * remembering seventeen names and the order, which is exactly what gets skipped at
  * the end of a long session — and then a mistyped slug or a build that no longer
  * matches its recorded digest is discovered by the push, after the commit exists.
  *
@@ -26,6 +26,7 @@
  *   test:published  an approved build is served intact at the project path and the root
  *   test:origin     the deploy's origin rewrite replaces every placeholder and misses nothing
  *   test:embeds     a Playgama Partners embed is used verbatim, and only with a clid
+ *   check:brand     the icons match the sizes the page and manifest use, and stay within budget
  *   check:monetization  the deploy can earn: domain, ads.txt, channel id
  *   check:size      dist/ fits the fixed 25 MB deploy budget
  *
@@ -92,6 +93,10 @@ const CHAIN: Step[] = [
     what: "a Playgama Partners embed is framed verbatim, only when it is https with a clid, and never sandboxed",
   },
   {
+    script: "check:brand",
+    what: "the brand icons are on disk at the size the page and manifest use, and within their byte budgets",
+  },
+  {
     script: "check:monetization",
     what: "Playgama ads can run: the channel id is well formed, or reported off while it is empty",
   },
@@ -112,7 +117,7 @@ function usage(): void {
       bold("Usage"),
       "  bun run check:all",
       "",
-      "  Runs the sixteen verification steps a push would run, in the same order,",
+      "  Runs the seventeen verification steps a push would run, in the same order,",
       "  and stops at the first one that fails.",
       "  check:size is skipped when there is no dist/ to measure.",
       "",
