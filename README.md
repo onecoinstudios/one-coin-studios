@@ -7,8 +7,9 @@ Nothing else is a backend, and no self-hosted build reaches a player until
 Playgama has approved it.
 
 Game briefs and market notes live in `research/` — plain Markdown beside the
-games they describe. Research is not deployed: only `index.html`, `play/` and
-`public/` are built, and `research/` is excluded from the page routes.
+games they describe. Research is not deployed: the site is five page folders
+(`index.html`, `games/`, `studio/`, `contact/`, `play/`) plus `public/`, and
+`research/` is excluded from the page routes.
 
 ```
 bun install
@@ -19,6 +20,24 @@ bun run build        # tsc + vite + prune dist/ to approved builds
 
 Needs Bun and Chrome/Chromium for the runtime gate (`CHROME_PATH` to point at a
 specific one).
+
+## Pages
+
+Every route is a real file at its own URL, so no host needs rewrite rules:
+
+| route | file | what it is |
+| --- | --- | --- |
+| `/` | `index.html` | studio introduction, the slate as a teaser, and the playtest call to action |
+| `/games/` | `games/index.html` | the full data-driven grid, with the in-page game player |
+| `/studio/` | `studio/index.html` | how the studio works: the three principles and the desk |
+| `/contact/` | `contact/index.html` | playtest builds, publishing and press enquiries |
+| `/play/` | `play/index.html` | the game shell, `?game=<slug>`, `noindex` |
+
+Each page carries its own copy of the header and footer (there is no template
+engine, and a build-time include would be one more thing to keep working), and
+loads `src/site.ts` for the stylesheet and the mobile menu. Adding a page is a
+directory with an `index.html`: `vite.config.ts` turns it into a route on the
+next build, and `check:brand` starts checking its icons with no edit.
 
 `bun run dev` also serves the Bridge test build from `games/test-build` at
 `play/?game=test-build`. It is dev-only: it has no release in `releases.json`, so
@@ -45,8 +64,9 @@ old artwork.
 
 ## Adding a game to the showcase
 
-The studio grid is generated from `src/games.json`; adding a game is one entry
-and its thumbnail, with no markup, style or script change.
+The grid on `/games/` is generated from `src/games.json`; adding a game is one
+entry and its thumbnail, with no markup, style or script change. The home page's
+lineup reads the same file.
 
 1. Publish the game on Playgama with a web build that integrates the Playgama
    Bridge — the ads inside the game come from it.

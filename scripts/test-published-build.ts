@@ -104,6 +104,8 @@ function copyRepo(): void {
     "src",
     "public",
     "games",
+    "studio",
+    "contact",
     "play",
     "index.html",
     "vite.config.ts",

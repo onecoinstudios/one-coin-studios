@@ -51,17 +51,7 @@
             "image": "https://example.com/brand/one-coin-banner.webp",
             "description": "An independent studio making small, hybrid-casual games for the web.",
             "slogan": "Small games, big dreams",
-            "knowsAbout": ["Hybrid-casual games", "Browser games", "Game design"],
-            "makesOffer": {
-              "@type": "Offer",
-              "itemOffered": {
-                "@type": "VideoGame",
-                "name": "Lucky Nines",
-                "applicationCategory": "Game",
-                "gamePlatform": "Web browser",
-                "genre": "Merge puzzle"
-              }
-            }
+            "knowsAbout": ["Hybrid-casual games", "Browser games", "Game design"]
           },
           {
             "@type": "WebSite",
@@ -93,7 +83,7 @@
 
     <header class="site-header">
       <div class="wrap header-inner">
-        <a class="brand" href="#top" aria-label="One-Coin Studios home">
+        <a class="brand" href="/" aria-label="One-Coin Studios home">
           <span class="brand-mark" aria-hidden="true">
             <img
               src="/brand/one-coin-mark-64.png"
@@ -117,20 +107,18 @@
           <span aria-hidden="true"></span>
         </button>
 
-        <nav class="site-nav" id="nav" aria-label="Sections">
-          <a href="#games">Games</a>
-          <a href="#studio">Studio</a>
-          <a href="#contact">Contact</a>
+        <nav class="site-nav" id="nav" aria-label="Main">
+          <a href="/games/">Games</a>
+          <a href="/studio/">Studio</a>
+          <a href="/contact/">Contact</a>
         </nav>
 
-        <a class="btn btn-gold header-cta" href="#contact">Get a playtest build</a>
+        <a class="btn btn-gold header-cta" href="/contact/">Playtest build</a>
       </div>
     </header>
 
     <main id="main">
-      <section class="hero" id="top">
-        <span class="hero-blob hero-blob-a" aria-hidden="true"></span>
-        <span class="hero-blob hero-blob-b" aria-hidden="true"></span>
+      <section class="hero">
         <div class="wrap hero-inner">
           <div class="hero-copy">
             <p class="eyebrow"><span class="dot" aria-hidden="true"></span>Independent · browser-first</p>
@@ -141,17 +129,9 @@
               that remembers where you got to.
             </p>
             <div class="hero-actions">
-              <a class="btn btn-gold" href="#games">See the games</a>
-              <a class="btn btn-outline" href="#studio">About the studio</a>
+              <a class="btn btn-gold" href="/games/">See the games</a>
+              <a class="btn btn-outline" href="/studio/">About the studio</a>
             </div>
-            <ul class="chips" aria-label="Genres we work in">
-              <li>merge</li>
-              <li>idle</li>
-              <li>word</li>
-              <li>runner</li>
-              <li>cozy sim</li>
-              <li>deckbuilder</li>
-            </ul>
           </div>
 
           <div class="hero-art">
@@ -166,99 +146,55 @@
         </div>
       </section>
 
-      <section class="block" id="games">
+      <section class="section">
         <div class="wrap">
-          <div class="block-head">
-            <h2>What we're building</h2>
+          <div class="section-head">
+            <h2>The slate</h2>
             <p class="sub">
               Three games in the works. Each one starts with a single input and hides a system
               underneath it — the part you're still thinking about on the walk home.
             </p>
           </div>
 
-          <div class="games" data-games></div>
+          <div class="lineup" data-lineup></div>
 
-          <p class="games-note">
-            Playable builds go out to a small list before anything is announced —
-            <a href="#contact">ask for one</a>.
+          <p class="note">
+            <a class="link-arrow" href="/games/">All games, with playable builds <span aria-hidden="true">→</span></a>
           </p>
         </div>
       </section>
 
-      <section class="block" id="studio">
+      <section class="section">
         <div class="wrap">
-          <div class="studio-copy">
+          <div class="section-head">
             <h2>Better games, made together.</h2>
             <p class="sub">
               "Hybrid-casual" is the awkward name for a simple idea: the first thirty seconds cost
               the player nothing — one tap, no tutorial — and the thing underneath rewards a return
-              visit. No energy timers, no paywall at the interesting part. The game has to be worth
-              opening on its own.
-            </p>
-            <p class="sub">
-              We build for the browser because it removes everything between a player and the game:
-              no store review, no launcher, no four-gigabyte update at dinner time. A link is the
-              install. If a build is bad, we ship a better one the same week.
+              visit. No energy timers, no paywall at the interesting part.
             </p>
           </div>
 
-          <figure class="banner">
-            <img
-              src="/brand/one-coin-banner.webp"
-              width="1600"
-              height="640"
-              alt="A warm illustration of the studio desk: a monitor running a platformer, notes reading Small games, big dreams and Better games together, the coin mascot, and a sleeping cat beside a games console."
-              loading="lazy"
-              decoding="async"
-            />
-            <figcaption>One desk, one coin, a lot of small games.</figcaption>
-          </figure>
+          <ul class="facts">
+            <li><b>Browser-first</b><span>A link is the install.</span></li>
+            <li><b>Ninety-second rounds</b><span>Progress measured in weeks.</span></li>
+            <li><b>One studio, one desk</b><span>Small on purpose.</span></li>
+          </ul>
 
-          <ol class="principles">
-            <li>
-              <span class="num">01</span>
-              <h3>Instant, or it doesn't count</h3>
-              <p>
-                Click to playable in about a second on a normal connection. If a build can't hit
-                that, it isn't ready — not "ready after a loading screen".
-              </p>
-            </li>
-            <li>
-              <span class="num">02</span>
-              <h3>Short sessions, long tail</h3>
-              <p>
-                Rounds measured in ninety seconds, progress measured in weeks. Leaving mid-run
-                never costs the player anything they can't earn back.
-              </p>
-            </li>
-            <li>
-              <span class="num">03</span>
-              <h3>Built for thumbs and trackpads</h3>
-              <p>
-                Keyboard, mouse and touch from the same build. Colour-blind-safe palettes, readable
-                at 320px wide, and no gameplay hidden behind timed text.
-              </p>
-            </li>
-          </ol>
+          <p class="note">
+            <a class="link-arrow" href="/studio/">How we work <span aria-hidden="true">→</span></a>
+          </p>
         </div>
       </section>
 
-      <section class="block" id="contact">
+      <section class="section">
         <div class="wrap">
-          <div class="contact-card">
+          <div class="cta">
             <div>
               <h2>Want a build before anyone else?</h2>
-              <p>
-                Playtest links go out by email, a few weeks before a game is public. Publishers,
-                platform people and streamers: same address, tell us what you're working on.
-              </p>
+              <p>Playtest links go out by email, a few weeks before a game is public.</p>
             </div>
-            <div class="contact-actions">
-              <a class="btn btn-gold" href="mailto:hello@example.com?subject=Playtest%20build"
-                >hello@example.com</a
-              >
-              <p class="contact-note">Reply within a couple of days, usually.</p>
-            </div>
+            <a class="btn btn-gold" href="/contact/">Get a playtest build</a>
           </div>
         </div>
       </section>
@@ -266,54 +202,27 @@
 
     <footer class="site-footer">
       <div class="wrap footer-inner">
-        <p>© <span data-year>2026</span> One-Coin Studios — small games, big dreams.</p>
-        <p class="footer-links">
-          <a href="#games">Games</a>
-          <a href="#studio">Studio</a>
-          <a href="#contact">Contact</a>
-          <a href="#top">Back to top</a>
-        </p>
+        <div class="footer-brand">
+          <p>One-Coin Studios — independent, browser-first. Small games, big dreams.</p>
+        </div>
+        <nav class="footer-col" aria-label="Pages">
+          <h2>Pages</h2>
+          <a href="/games/">Games</a>
+          <a href="/studio/">Studio</a>
+          <a href="/contact/">Contact</a>
+        </nav>
+        <div class="footer-col">
+          <h2>Get in touch</h2>
+          <a href="mailto:hello@example.com">hello@example.com</a>
+          <a href="/contact/">Playtest builds</a>
+        </div>
+      </div>
+      <div class="wrap footer-bottom">
+        <p>© <span data-year>2026</span> One-Coin Studios</p>
+        <p>Made small, on purpose.</p>
       </div>
     </footer>
 
-    <div class="player" data-player hidden>
-      <div class="player-backdrop" data-player-close></div>
-      <div
-        class="player-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="player-title"
-        aria-describedby="player-help"
-      >
-        <div class="player-bar">
-          <h2 id="player-title" data-player-title>Game</h2>
-          <div class="player-controls">
-            <a class="player-full" data-player-full href="#" target="_blank" rel="noopener" hidden
-              >Play full screen</a
-            >
-            <button class="player-control" data-player-fullscreen type="button">Fullscreen</button>
-            <button
-              class="player-control player-close"
-              data-player-close
-              type="button"
-              aria-label="Close game"
-            >
-              ×
-            </button>
-          </div>
-        </div>
-        <div class="player-stage">
-          <iframe
-            data-player-frame
-            title="Game player"
-            allow="autoplay; fullscreen; gamepad"
-            allowfullscreen
-          ></iframe>
-        </div>
-        <p class="player-help" id="player-help">Closing stops the game and its audio.</p>
-      </div>
-    </div>
-
-    <script type="module" src="/src/main.ts"></script>
+    <script type="module" src="/src/home.ts"></script>
   </body>
 </html>

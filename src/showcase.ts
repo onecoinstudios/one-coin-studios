@@ -2,7 +2,7 @@
  * The games showcase: cards from src/games.json, played in a modal.
  *
  * Adding a game is one entry in that file plus its thumbnail. Nothing here, in
- * index.html or in the stylesheet needs to change for a new card — a card with
+ * games/index.html or in the stylesheet needs to change for a new card — a card with
  * an embed URL gets Play now, a card without one says Coming soon, and the
  * full-screen link appears only when the entry has a wrap URL.
  *
@@ -17,6 +17,7 @@
  *     stops the game and its audio.
  *   - No game file is hosted here: the only source is Playgama's embed.
  */
+import "./site";
 import showcase from "./games.json";
 import { GAMES } from "./games";
 import { EMBED_ALLOW, validEmbed } from "./partners";
@@ -45,7 +46,9 @@ let lastTrigger: HTMLElement | null = null;
 /** The approved self-hosted release, for a game Playgama has not embedded yet. */
 function selfHosted(slug: string): string | null {
   const game = GAMES.find((entry) => entry.slug === slug);
-  return game?.buildUrl ? `play/?game=${encodeURIComponent(slug)}` : null;
+  return game?.buildUrl
+    ? `${import.meta.env.BASE_URL}play/?game=${encodeURIComponent(slug)}`
+    : null;
 }
 
 function thumbnailUrl(path: string): string {
@@ -64,6 +67,8 @@ function status(text: string, live: boolean): HTMLParagraphElement {
 function card(entry: Entry, index: number): HTMLElement {
   const article = document.createElement("article");
   article.className = "game";
+  // A stable anchor, so /games/#<slug> links straight to a card from the home page.
+  article.id = entry.slug;
 
   const cover = document.createElement("div");
   cover.className = "cover";

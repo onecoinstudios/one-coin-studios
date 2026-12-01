@@ -1,4 +1,4 @@
-import "./styles.css";
+import "./site";
 import { CLID, GAMES, stagedBuild } from "./games";
 import { EMBED_ALLOW, partnersEmbed } from "./partners";
 
@@ -32,8 +32,8 @@ const embed = game ? partnersEmbed(game.slug) : null;
 
 if (!game) {
   // No game in the URL: send people to the slate rather than an empty stage.
-  if (metaEl) metaEl.textContent = "Pick a game from the studio page.";
-  location.replace("../#games");
+  if (metaEl) metaEl.textContent = "Pick a game from the games page.";
+  location.replace(`${import.meta.env.BASE_URL}games/`);
 } else if (embed) {
   // Playgama's Partners embed is the default: the game stays on Playgama's
   // servers, so its ads and attribution run there, and no build is self-hosted.

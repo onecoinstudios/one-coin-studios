@@ -9,7 +9,7 @@
       content="Play One-Coin Studios games in your browser. No install, no launcher, no account."
     />
     <!-- Each game is one URL with a ?game= parameter, so there is nothing here
-         worth indexing on its own; the studio page carries the content. -->
+         worth indexing on its own; the games page carries the content. -->
     <meta name="robots" content="noindex, follow" />
     <meta name="theme-color" content="#FBF3E2" />
     <link rel="icon" href="/brand/favicon.ico" sizes="32x32" />
@@ -25,9 +25,11 @@
     />
   </head>
   <body class="play-page">
+    <a class="skip" href="#main">Skip to content</a>
+
     <header class="site-header">
       <div class="wrap header-inner">
-        <a class="brand" href="../" aria-label="One-Coin Studios home">
+        <a class="brand" href="/" aria-label="One-Coin Studios home">
           <span class="brand-mark" aria-hidden="true">
             <img
               src="/brand/one-coin-mark-64.png"
@@ -39,18 +41,31 @@
           </span>
           <span class="brand-text"><strong>ONE–COIN</strong> STUDIOS</span>
         </a>
-        <nav class="site-nav" aria-label="Sections">
-          <a href="../#games">Games</a>
-          <a href="../#studio">Studio</a>
-          <a href="../#contact">Contact</a>
+
+        <button
+          class="nav-toggle"
+          type="button"
+          aria-expanded="false"
+          aria-controls="nav"
+          aria-label="Menu"
+        >
+          <span aria-hidden="true"></span>
+          <span aria-hidden="true"></span>
+        </button>
+
+        <nav class="site-nav" id="nav" aria-label="Main">
+          <a href="/games/" aria-current="page">Games</a>
+          <a href="/studio/">Studio</a>
+          <a href="/contact/">Contact</a>
         </nav>
-        <a class="btn btn-gold header-cta" href="../#games">All games</a>
+
+        <a class="btn btn-gold header-cta" href="/games/">All games</a>
       </div>
     </header>
 
-    <main class="play-main">
+    <main class="play-main" id="main">
       <div class="wrap">
-        <p class="crumbs"><a href="../">One-Coin Studios</a> <span aria-hidden="true">/</span> Play</p>
+        <p class="crumbs"><a href="/games/">Games</a> <span aria-hidden="true">/</span> Play</p>
         <div class="play-head">
           <h1 data-game-title>Play</h1>
           <p class="play-meta" data-game-meta>
@@ -77,7 +92,7 @@
               <a class="btn btn-gold" href="mailto:hello@example.com?subject=Playtest%20build"
                 >Ask for a playtest build</a
               >
-              <a class="btn btn-outline" href="../#games">See the other games</a>
+              <a class="btn btn-outline" href="/games/">See the other games</a>
             </div>
           </div>
         </div>
@@ -91,12 +106,24 @@
 
     <footer class="site-footer">
       <div class="wrap footer-inner">
-        <p>© <span data-year>2026</span> One-Coin Studios — small games, big dreams.</p>
-        <p class="footer-links">
-          <a href="../#games">Games</a>
-          <a href="../#studio">Studio</a>
-          <a href="../#contact">Contact</a>
-        </p>
+        <div class="footer-brand">
+          <p>One-Coin Studios — independent, browser-first. Small games, big dreams.</p>
+        </div>
+        <nav class="footer-col" aria-label="Pages">
+          <h2>Pages</h2>
+          <a href="/">Home</a>
+          <a href="/games/">Games</a>
+          <a href="/contact/">Contact</a>
+        </nav>
+        <div class="footer-col">
+          <h2>Get in touch</h2>
+          <a href="mailto:hello@example.com">hello@example.com</a>
+          <a href="/studio/">Studio</a>
+        </div>
+      </div>
+      <div class="wrap footer-bottom">
+        <p>© <span data-year>2026</span> One-Coin Studios</p>
+        <p>Made small, on purpose.</p>
       </div>
     </footer>
 
