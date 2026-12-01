@@ -60,7 +60,7 @@ const CHAIN: Step[] = [
   },
   {
     script: "test:play-ads",
-    what: "the built play page gives the game platform_id=standalone and the ads host the channel id, game id and frame origin, and falls back to a playable frame when either script fails",
+    what: "the built play page gives the game platform_id=standalone with the permissions Playgama's guide lists, hands the ads host the channel id, game id and frame origin, and falls back to a playable frame when either script fails",
   },
   {
     script: "test:dev",

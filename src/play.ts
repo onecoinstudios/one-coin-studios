@@ -1,6 +1,6 @@
 import "./site";
 import { CLID, GAMES, stagedBuild } from "./games";
-import { EMBED_ALLOW, partnersEmbed } from "./partners";
+import { EMBED_ALLOW, STANDALONE_ALLOW, partnersEmbed } from "./partners";
 
 const AD_SDK = "https://playgama.com/ads/common.v0.2.js";
 const WRAP_HOST = "https://playgama.com/platform-sdk/wrap-host.v1.js";
@@ -102,11 +102,9 @@ function mountGame(buildUrl: string, gameId: string, version: string, isStaged: 
   frame.title = `${gameId} — build ${version || "unversioned"}`;
   frame.dataset.build = version;
   frame.dataset.staged = isStaged ? "true" : "false";
-  // Only tokens Chrome recognises: an unknown one is ignored but logs
-  // "Unrecognized feature" on every play page. Pointer lock is not one of the
-  // permissions-policy features Chrome exposes, so it is not listed.
-  frame.allow =
-    "fullscreen; autoplay; gamepad; gyroscope; accelerometer; clipboard-read; clipboard-write; encrypted-media; picture-in-picture; screen-wake-lock";
+  // The standalone lane's permissions, kept next to the embed list so the test
+  // and the page read the same string.
+  frame.allow = STANDALONE_ALLOW;
   stage?.appendChild(frame);
 
   if (!CLID) return; // No channel yet: playable, ads off, no third-party scripts.

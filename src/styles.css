@@ -35,6 +35,9 @@
 
 html {
   scroll-behavior: smooth;
+  /* The header is sticky, so anchored targets must stop clear of it rather
+     than at the very top of the viewport. */
+  scroll-padding-top: 88px;
   -webkit-text-size-adjust: 100%;
 }
 

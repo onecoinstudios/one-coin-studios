@@ -107,7 +107,13 @@ sandboxed and allows autoplay, fullscreen and gamepad.
 Self-hosting a build is a separate, optional lane for games Playgama has
 approved but not embedded: unzip the export into `games/<slug>/`, add it to
 `SLATE`, and follow the release and approve sections below. Those cards get a
-Play link automatically once `releases.json` records the approval.
+Play link automatically once `releases.json` records the approval. The play
+page is the host page Playgama's [Deploy by
+yourself](https://wiki.playgama.com/playgama/guides/deploy-a-game-on-your-own-domain/deploy-by-yourself)
+guide describes: `?platform_id=standalone` on the frame, the ads SDK then
+`wrap-host.v1.js` in that order, and `init` with the channel id, game id and the
+frame's own origin. Without a channel id in `src/games.ts` there is no host to
+answer Bridge, so the build runs on its mock platform and ads stay off.
 
 ## Release: stage it, don't deploy it
 
@@ -216,7 +222,7 @@ Pages moves there, and the workflow's origin rewrite follows it.
 | `test:approval` | a staged build cannot reach `dist/`, `--pin` or the page |
 | `test:gate-cache` | a skipped browser pass is keyed on the build and the gate |
 | `test:runtime` | a build whose interstitial or rewarded ad cannot complete on desktop or on a phone is refused (skips without a browser) |
-| `test:play-ads` | the built play page gives the game `platform_id=standalone` and the wrap host the channel id, game id and frame origin, then falls back to a plain playable frame when either script fails (skips without a browser) |
+| `test:play-ads` | the built play page gives the game `platform_id=standalone` and the permissions Playgama's standalone guide lists, hands the wrap host the channel id, game id and frame origin, and falls back to a plain playable frame when either script fails (skips without a browser) |
 | `test:dev` | the dev server's play page mounts the dev-only build from `games/` on the mock platform, with no console warnings or errors (skips without a browser) |
 | `test:help` | every command still prints `--help`/`-h` and refuses options it does not know |
 | `check:builds` | released builds still match their recorded digests, and each approval is a real record — unique, dated on or after its release, never a placeholder |

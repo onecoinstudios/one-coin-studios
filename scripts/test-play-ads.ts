@@ -159,7 +159,13 @@ const STATE = `JSON.stringify((function () {
   var empty = document.querySelector("[data-empty]");
   return {
     frame: frame
-      ? { src: frame.src, id: frame.id, build: frame.dataset.build, staged: frame.dataset.staged }
+      ? {
+          src: frame.src,
+          id: frame.id,
+          build: frame.dataset.build,
+          staged: frame.dataset.staged,
+          allow: frame.getAttribute("allow"),
+        }
       : null,
     init: window.__wrapInit || null,
     initReturned: Boolean(window.PLAYGAMA_WRAP_HOST && window.PLAYGAMA_WRAP_HOST.__fixture),
@@ -180,7 +186,7 @@ const STATE = `JSON.stringify((function () {
 })())`;
 
 type PlayState = {
-  frame: { src: string; id: string; build: string; staged: string } | null;
+  frame: { src: string; id: string; build: string; staged: string; allow: string | null } | null;
   init: {
     clid?: string;
     gameId?: string;
@@ -500,6 +506,28 @@ try {
     "the frame is the pinned release, not a staged build",
     state?.frame?.staged === "false" && state?.frame?.build === VERSION,
     them(),
+  );
+
+  // The guide's list, written out here on purpose: importing the page's constant
+  // would pass even if the constant itself lost a token, which is the failure
+  // worth catching. This is the specification, the page is the implementation.
+  const guide = [
+    "autoplay",
+    "fullscreen",
+    "gamepad",
+    "gyroscope",
+    "accelerometer",
+    "clipboard-read",
+    "clipboard-write",
+    "encrypted-media",
+    "picture-in-picture",
+    "screen-wake-lock",
+  ];
+  const frameAllow = (state?.frame?.allow ?? "").split(";").map((token) => token.trim());
+  report(
+    "the frame carries the permissions the standalone guide lists",
+    guide.every((token) => frameAllow.includes(token)),
+    `missing ${guide.filter((token) => !frameAllow.includes(token)).join(", ")} — got ${state?.frame?.allow}`,
   );
   report(
     "the ads SDK loads before the wrap host",

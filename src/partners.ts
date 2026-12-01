@@ -26,6 +26,15 @@ const EMBEDS: Record<string, string> = Object.fromEntries(
 export const EMBED_ALLOW = "autoplay; fullscreen; gamepad";
 
 /**
+ * The frame permissions for the standalone lane, from Playgama's "Deploy by
+ * yourself" guide. pointer-lock is left out on purpose: the browsers this site
+ * ships to do not list it as a policy feature and log "Unrecognized feature",
+ * which the play page treats as a console warning. Add it when they do.
+ */
+export const STANDALONE_ALLOW =
+  "fullscreen; autoplay; gamepad; gyroscope; accelerometer; clipboard-read; clipboard-write; encrypted-media; picture-in-picture; screen-wake-lock";
+
+/**
  * The exact embed URL to use, or null when it is missing, not https, or has no
  * clid. Deliberately no host check: the Partners dashboard is the authority on
  * where its embeds live, and guessing a hostname here would reject a valid one.
